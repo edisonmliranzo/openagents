@@ -664,6 +664,73 @@ export function MessageBubble({
           )}
         </div>
 
+        {/* Auto-memory pill, Web citations, & Multi-model Council comparison */}
+        {(() => {
+          const rawMeta = parsedMetadata as Record<string, any> | null
+          const memoriesUsed = Array.isArray(rawMeta?.memoriesUsed) ? rawMeta.memoriesUsed : []
+          const citations = Array.isArray(rawMeta?.citations) ? rawMeta.citations : []
+          const council = rawMeta?.council && typeof rawMeta.council === 'object' ? rawMeta.council : null
+          if (!memoriesUsed.length && !citations.length && !council) return null
+          return (
+            <div className="mt-2 space-y-2 px-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {memoriesUsed.length > 0 && (
+                  <span
+                    title={memoriesUsed.map((m: any) => m?.text || '').filter(Boolean).join('\n')}
+                    className="inline-flex items-center gap-1 rounded-full border border-indigo-200/80 bg-indigo-50/70 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+                  >
+                    Used {memoriesUsed.length} {memoriesUsed.length === 1 ? 'memory' : 'memories'}
+                  </span>
+                )}
+                {council && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                    Council · {council.confidence ?? 'high'} confidence ({Array.isArray(council.models) ? council.models.length : 0} models)
+                  </span>
+                )}
+              </div>
+              {citations.length > 0 && (
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-2.5 text-xs dark:border-slate-700/70 dark:bg-slate-900/50">
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Sources</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {citations.map((c: any) => (
+                      <a
+                        key={`${c.n}-${c.url}`}
+                        href={c.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-[260px] items-center gap-1 truncate rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <span className="shrink-0 font-bold text-blue-600 dark:text-blue-400">[{c.n}]</span>
+                        <span className="truncate">{c.title || c.url}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {council && Array.isArray(council.models) && council.models.length > 0 && (
+                <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-700/70 dark:bg-slate-900/40">
+                  <summary className="cursor-pointer font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300">
+                    Compare models ({council.models.length})
+                  </summary>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {council.models.map((m: any, idx: number) => (
+                      <div
+                        key={`${m.model}-${idx}`}
+                        className="rounded-lg border border-slate-200/80 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-800/70"
+                      >
+                        <p className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">{m.model}</p>
+                        <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                          {m.answer}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )
+        })()}
+
         {/* action row */}
         <div className="oa-meta-row mt-2 flex flex-wrap items-center gap-2 px-1">
           {isLast && message.status === 'done' && (

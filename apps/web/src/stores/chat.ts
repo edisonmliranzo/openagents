@@ -438,7 +438,7 @@ interface ChatState {
   createConversation: () => Promise<string>
   deleteConversation: (id: string) => Promise<void>
   clearAllConversations: () => Promise<void>
-  sendMessage: (content: string, options?: { displayContent?: string; mode?: string; effort?: string }) => Promise<void>
+  sendMessage: (content: string, options?: { displayContent?: string; mode?: string; effort?: string; webSearch?: boolean; council?: boolean }) => Promise<void>
   editAndResend: (messageId: string, newContent: string) => Promise<void>
   regenerateLast: () => Promise<void>
   clearPlan: () => void
@@ -835,6 +835,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                       createdAt: typeof data.data?.createdAt === 'string' ? data.data.createdAt : m.createdAt,
                       status: 'done',
                       metadata: mergeMessageMeta(m.metadata, {
+                        ...(data.data?.metadata && typeof data.data.metadata === 'object' ? (data.data.metadata as Partial<MessageMeta>) : {}),
                         progress: { stage: 'done', label: 'Completed', percent: 100 },
                         ...(workflow ? { workflow } : {}),
                         ...(artifacts.length > 0 ? { artifacts } : {}),
@@ -910,8 +911,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
           }
         } catch {}
       },
-      options?.mode || options?.effort
-        ? { ...(options.mode ? { mode: options.mode } : {}), ...(options.effort ? { effort: options.effort } : {}) }
+      options?.mode || options?.effort || options?.webSearch || options?.council
+        ? { ...(options.mode ? { mode: options.mode } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.webSearch ? { webSearch: true } : {}), ...(options.council ? { council: true } : {}) }
         : undefined)
 
       // Reload messages to get server-side IDs

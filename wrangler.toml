@@ -47,3 +47,6 @@ database_id = "a018a756-cd11-44ba-b211-b5bc239a3762"
 [[r2_buckets]]
 binding = "AVATARS"
 bucket_name = "openagents-avatars"
+
+[triggers]
+crons = ["*/5 * * * *"]

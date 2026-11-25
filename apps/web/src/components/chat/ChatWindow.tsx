@@ -517,6 +517,9 @@ export function ChatWindow({
     remaining: number
     hasOwnKey: boolean
   } | null>(null)
+  const [webSearchOn, setWebSearchOn] = useState(false)
+  const [councilOn, setCouncilOn] = useState(false)
+  const councilAllowed = hasSavedApiKey === true || Boolean(trial?.hasOwnKey)
   const [quickApiKeyInput, setQuickApiKeyInput] = useState('')
   const [isSavingQuickKey, setIsSavingQuickKey] = useState(false)
   const [personaPickerOpen, setPersonaPickerOpen] = useState(false)

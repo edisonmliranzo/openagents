@@ -1351,14 +1351,23 @@ export async function handleIntegrationRoutes({ request, env, url, path, method,
       return json({ statusCode: 405, message: 'Method not allowed' }, 405)
     }
     if (path === '/api/v1/channels/telegram/webhook/register' && method === 'POST') {
-      const body = await request.json().catch(() => ({}))
-      const webhookUrl = optStr(body.webhookUrl, 500)
-      if (!webhookUrl || !isSafeExternalUrl(webhookUrl) || !webhookUrl.startsWith('https://')) {
-        return json({ ok: false, description: 'A valid public https:// webhookUrl is required.' }, 400)
-      }
+      await request.json().catch(() => ({}))
       const cfg = await env.DB.prepare(
         "SELECT encryptedToken, botUsername, metadataJson FROM intg_channel_config WHERE userId = ? AND channel = 'telegram'",
       ).bind(user.id).first()
+      // Two-way Telegram: always point the webhook at our own per-user secret URL.
+      let tgMeta = {}
+      try { tgMeta = JSON.parse(cfg?.metadataJson || '{}') || {} } catch { tgMeta = {} }
+      if (!tgMeta.webhookSecret || !/^[a-f0-9]{32,}$/.test(String(tgMeta.webhookSecret))) {
+        const rnd = new Uint8Array(24)
+        crypto.getRandomValues(rnd)
+        tgMeta.webhookSecret = Array.from(rnd, (b) => b.toString(16).padStart(2, '0')).join('')
+      }
+      const publicBase = String(env.PUBLIC_API_URL || new URL(request.url).origin).replace(/\/+$/, '')
+      const webhookUrl = `${publicBase}/api/v1/webhooks/telegram/${encodeURIComponent(user.id)}/${tgMeta.webhookSecret}`
+      if (!webhookUrl.startsWith('https://')) {
+        return json({ ok: false, description: 'Webhook requires a public https:// origin (set PUBLIC_API_URL).' }, 400)
+      }
       let token = cfg?.encryptedToken ? await h.decryptSecret(env, cfg.encryptedToken).catch(() => null) : null
       if (!token && env.TELEGRAM_BOT_TOKEN) token = env.TELEGRAM_BOT_TOKEN
       if (!token) {
@@ -1367,19 +1376,19 @@ export async function handleIntegrationRoutes({ request, env, url, path, method,
       const tgRes = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/setWebhook`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: webhookUrl }),
+        body: JSON.stringify({ url: webhookUrl, secret_token: tgMeta.webhookSecret, allowed_updates: ['message'] }),
         signal: AbortSignal.timeout(6000),
       }).catch(() => null)
       const tgData = tgRes ? await tgRes.json().catch(() => ({})) : {}
       if (!tgRes || !tgRes.ok || !tgData.ok) {
         return json({ ok: false, description: tgData?.description || 'Failed to register Telegram webhook.' }, 400)
       }
-      if (cfg?.encryptedToken) {
-        await env.DB.prepare(
-          "UPDATE intg_channel_config SET webhookUrl = ?, updatedAt = ? WHERE userId = ? AND channel = 'telegram'",
-        ).bind(webhookUrl, new Date().toISOString(), user.id).run()
-      }
-      return json({ ok: true, description: tgData.description || 'Webhook registered.' })
+      await env.DB.prepare(
+        `INSERT INTO intg_channel_config (userId, channel, encryptedToken, botUsername, webhookUrl, metadataJson, updatedAt)
+         VALUES (?, 'telegram', NULL, NULL, ?, ?, ?)
+         ON CONFLICT(userId, channel) DO UPDATE SET webhookUrl = excluded.webhookUrl, metadataJson = excluded.metadataJson, updatedAt = excluded.updatedAt`,
+      ).bind(user.id, webhookUrl, JSON.stringify(tgMeta), new Date().toISOString()).run()
+      return json({ ok: true, webhookUrl: webhookUrl.replace(/\/[a-f0-9]{32,}$/, '/***'), description: tgData.description || 'Webhook registered.' })
     }
 
     // ── Slack ──

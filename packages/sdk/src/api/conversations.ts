@@ -39,7 +39,7 @@ export function createConversationsApi(client: OpenAgentsClient) {
       conversationId: string,
       content: string,
       onChunk: (chunk: string) => void,
-      options?: { mode?: string; effort?: string },
+      options?: { mode?: string; effort?: string; webSearch?: boolean; council?: boolean },
     ) => {
       const body: Record<string, unknown> = { content }
       if (options?.mode) {
@@ -48,6 +48,8 @@ export function createConversationsApi(client: OpenAgentsClient) {
       if (options?.effort) {
         body.effort = options.effort
       }
+      if (options?.webSearch) body.webSearch = true
+      if (options?.council) body.council = true
       // client.stream takes (path, body, onChunk) - no options/signal support
       return client.stream(
         `/api/v1/conversations/${conversationId}/chat`,

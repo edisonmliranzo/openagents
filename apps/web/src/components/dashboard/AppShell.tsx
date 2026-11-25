@@ -19,7 +19,6 @@ import {
   History,
   DollarSign,
   Key,
-  Layers3,
   Link2,
   LogOut,
   Menu,
@@ -103,7 +102,6 @@ const LABS_NAV_GROUP: NavGroup = {
   title: 'Labs',
   items: [
     { label: 'Get Started', href: '/settings/get-started', icon: Sparkles },
-    { label: 'Skills & Marketplace', href: '/agent/skills', icon: Layers3 },
     ...LABS_LINKS.map((link) => ({ label: link.label, href: link.href, icon: FlaskConical })),
   ],
 }

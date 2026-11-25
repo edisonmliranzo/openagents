@@ -2628,3 +2628,7 @@ export async function handleProductivityRoutes({ request, env, url, path, method
     return json({ statusCode: status, message }, status)
   }
 }
+
+// ── Exports for scheduled automation (worker-automation.mjs) ──
+export { ensureSchema as ensureProductivitySchema, executeCronJob, computeNextRunAt, generateUserBriefing, callUserLlm }
+

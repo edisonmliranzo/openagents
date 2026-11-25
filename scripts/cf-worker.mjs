@@ -8,6 +8,8 @@ import { handleMemoryRoutes } from './worker-memory.mjs'
 import { handleProductivityRoutes } from './worker-productivity.mjs'
 import { handleWorkspaceRoutes } from './worker-workspace.mjs'
 import { handleIntegrationRoutes } from './worker-integrations.mjs'
+import { runScheduled, handleTelegramWebhook } from './worker-automation.mjs'
+import { handleVisionRoutes } from './worker-vision.mjs'
 
 // Upstream proxying is disabled unless env.UPSTREAM_API_URL (or legacy env.API_TUNNEL_URL) is set.
 
@@ -1282,7 +1284,11 @@ async function verifyTurnstile(env, request, token) {
 
 const mediaHelpers = () => ({ jsonResponse, encryptSecret, decryptSecret, getUserApiKeyCandidates, hitRateLimit, validateSafeLlmBaseUrl, genId, timingSafeEqualStr })
 export default {
-  async fetch(request, env) {
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runScheduled(env, mediaHelpers(), ctx))
+  },
+
+  async fetch(request, env, ctx) {
     const url = new URL(request.url)
     const origin = resolveSafeOrigin(request.headers.get('origin'), url.origin)
 
@@ -1336,6 +1342,9 @@ export default {
 
         const publicMedia = await handleMediaRoutes({ request, env, url, path, method, origin, user: null, h: mediaHelpers() })
         if (publicMedia) return publicMedia
+
+        const tgWebhook = await handleTelegramWebhook({ request, env, url, path, method, origin, h: mediaHelpers(), ctx })
+        if (tgWebhook) return tgWebhook
 
         // 1a. Twilio voice webhooks (public, authenticated by X-Twilio-Signature)
         const twilioMatch = path.match(/^\/api\/v1\/phone\/twilio\/([^/]+)\/(voice|gather|status)$/)
@@ -1891,6 +1900,8 @@ export default {
         if (wsRes) return wsRes
         const intgRes = await handleIntegrationRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (intgRes) return intgRes
+        const visionRes = await handleVisionRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
+        if (visionRes) return visionRes
 
         if ((path === '/api/v1/auth/me' || path === '/api/v1/users/me') && method === 'GET') {
           return jsonResponse(user, 200, origin)
@@ -2704,6 +2715,153 @@ export default {
             )
           }
 
+          // ── Chat upgrades: web search, council, auto-memory (helpers) ──────
+          const chatTokens = (s) =>
+            new Set(
+              String(s || '')
+                .toLowerCase()
+                .split(/[^a-z0-9áéíóúñü]+/i)
+                .filter((w) => w.length > 2),
+            )
+          const stripHtml = (html) =>
+            String(html || '')
+              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&amp;/g, '&')
+              .replace(/&quot;/g, '"')
+              .replace(/&#x27;|&#39;/g, "'")
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/\s+/g, ' ')
+              .trim()
+          const fetchWithTimeout = async (u, init = {}, ms = 5000) => {
+            const ctrl = new AbortController()
+            const t = setTimeout(() => ctrl.abort(), ms)
+            try {
+              return await fetch(u, { ...init, signal: ctrl.signal })
+            } finally {
+              clearTimeout(t)
+            }
+          }
+          const webSearch = async (query) => {
+            const q = String(query || '').slice(0, 300)
+            try {
+              if (env.TAVILY_API_KEY) {
+                const r = await fetchWithTimeout('https://api.tavily.com/search', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ api_key: env.TAVILY_API_KEY, query: q, max_results: 5 }),
+                }, 8000)
+                const j = await r.json().catch(() => ({}))
+                return (j.results || []).slice(0, 5).map((x) => ({ title: String(x.title || x.url || ''), url: String(x.url || ''), snippet: String(x.content || '').slice(0, 500) }))
+              }
+              if (env.BRAVE_SEARCH_API_KEY) {
+                const r = await fetchWithTimeout(`https://api.search.brave.com/res/v1/web/search?count=5&q=${encodeURIComponent(q)}`, {
+                  headers: { Accept: 'application/json', 'X-Subscription-Token': env.BRAVE_SEARCH_API_KEY },
+                }, 8000)
+                const j = await r.json().catch(() => ({}))
+                return (j?.web?.results || []).slice(0, 5).map((x) => ({ title: String(x.title || ''), url: String(x.url || ''), snippet: stripHtml(x.description || '').slice(0, 500) }))
+              }
+              const r = await fetchWithTimeout(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OpenAgentsBot/1.0)', Accept: 'text/html' },
+              }, 8000)
+              const html = await r.text()
+              const out = []
+              const linkRe = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g
+              const snippetRe = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g
+              const snippets = [...html.matchAll(snippetRe)].map((m) => stripHtml(m[1]))
+              let i = 0
+              for (const m of html.matchAll(linkRe)) {
+                let href = m[1].replace(/&amp;/g, '&')
+                const uddg = href.match(/[?&]uddg=([^&]+)/)
+                if (uddg) href = decodeURIComponent(uddg[1])
+                if (href.startsWith('//')) href = `https:${href}`
+                if (/^https?:\/\//.test(href) && !/duckduckgo\.com\/y\.js/.test(href)) {
+                  out.push({ title: stripHtml(m[2]), url: href, snippet: (snippets[i] || '').slice(0, 500) })
+                }
+                i++
+                if (out.length >= 5) break
+              }
+              return out
+            } catch {
+              return []
+            }
+          }
+          const fetchPageText = async (u) => {
+            try {
+              const r = await fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OpenAgentsBot/1.0)' } }, 5000)
+              if (!r.ok || !(r.headers.get('content-type') || '').includes('text/html')) return ''
+              return stripHtml((await r.text()).slice(0, 400000)).slice(0, 4000)
+            } catch {
+              return ''
+            }
+          }
+          const recallMemories = async (uid, text) => {
+            const qTok = chatTokens(text)
+            const pool = []
+            const safeAll = async (sql) => {
+              try {
+                return (await env.DB.prepare(sql).bind(uid).all()).results || []
+              } catch {
+                return []
+              }
+            }
+            for (const f of await safeAll('SELECT id, entity, key, value FROM mem_facts WHERE userId = ? ORDER BY updatedAt DESC LIMIT 200')) {
+              pool.push({ id: f.id, kind: 'fact', text: `${f.entity} ${f.key}: ${f.value}` })
+            }
+            for (const e of await safeAll('SELECT id, type, content, pinned FROM mem_entries WHERE userId = ? AND (sensitive IS NULL OR sensitive = 0) ORDER BY updatedAt DESC LIMIT 200')) {
+              pool.push({ id: e.id, kind: e.type || 'entry', text: String(e.content || '').slice(0, 400), pinned: Number(e.pinned) === 1 })
+            }
+            for (const l of await safeAll('SELECT id, text, kind FROM mem_lessons WHERE userId = ? AND enabled = 1 ORDER BY score DESC LIMIT 100')) {
+              pool.push({ id: l.id, kind: 'lesson', text: `${l.kind === 'dont' ? "Don't" : 'Do'}: ${String(l.text || '').slice(0, 300)}` })
+            }
+            const scored = pool
+              .map((m) => {
+                let overlap = 0
+                for (const t of chatTokens(m.text)) if (qTok.has(t)) overlap++
+                // Core identity facts are always mildly relevant.
+                const bonus = (m.kind === 'fact' && /^user (name|employer)/.test(m.text) ? 0.5 : 0) + (m.pinned ? 0.5 : 0)
+                return { ...m, score: overlap + bonus }
+              })
+              .filter((m) => m.score > 0)
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 8)
+            return scored.map(({ id, kind, text }) => ({ id, kind, text }))
+          }
+          const saveObviousFacts = async (uid, text, sourceRef) => {
+            const found = []
+            const clean = (v) => String(v || '').replace(/[.!?,;]+$/, '').trim().slice(0, 120)
+            const name = text.match(/\b(?:my name is|call me|me llamo|mi nombre es)\s+([A-ZÁÉÍÓÚÑ][\p{L}'-]+(?:\s+[A-ZÁÉÍÓÚÑ][\p{L}'-]+)?)/u)
+            if (name) found.push(['name', clean(name[1])])
+            const work = text.match(/\b(?:i work (?:at|for)|trabajo en|trabajo para)\s+([^.,;!?\n]{2,60})/i)
+            if (work) found.push(['employer', clean(work[1])])
+            const pref = text.match(/\b(?:i prefer|i always prefer|prefiero)\s+([^.;!?\n]{3,100})/i)
+            if (pref) {
+              const v = clean(pref[1])
+              const slug = v.toLowerCase().split(/\s+/).slice(0, 3).join('_').replace(/[^a-z0-9_]/g, '')
+              found.push([`preference:${slug || 'general'}`, v])
+            }
+            const ts = new Date().toISOString()
+            for (const [key, value] of found) {
+              if (!value) continue
+              try {
+                await env.DB.prepare(
+                  `INSERT INTO mem_facts (id, userId, entity, key, value, sourceRef, confidence, freshUntil, conflictGroup, reinforcedAt, createdAt, updatedAt)
+                   VALUES (?, ?, 'user', ?, ?, ?, 0.7, NULL, NULL, ?, ?, ?)
+                   ON CONFLICT(userId, entity, key) DO UPDATE SET value = excluded.value, sourceRef = excluded.sourceRef, reinforcedAt = excluded.reinforcedAt, updatedAt = excluded.updatedAt`,
+                )
+                  .bind(genId('mf'), uid, key, value, sourceRef, ts, ts, ts)
+                  .run()
+              } catch {
+                // mem_facts table may not exist yet
+              }
+            }
+          }
+          const wantWebSearch = body.webSearch === true
+          const wantCouncil = body.council === true
+
           const existingConv = await env.DB.prepare('SELECT * FROM conversations WHERE id = ?')
             .bind(convId)
             .first()
@@ -2918,15 +3076,90 @@ export default {
                 return
               }
 
-              const llmMessages = [
-                {
-                  role: 'system',
-                  content:
-                    customSystemPrompt ||
-                    'You are Veda, an autonomous personal AI agent on OpenAgents. Be concise, sharp, helpful, and action-oriented. The user already has an active API key connected — never ask the user to connect an API key or visit Settings & Models.',
-                },
-                ...history,
-              ]
+              const chatMeta = {}
+              let systemContent =
+                customSystemPrompt ||
+                'You are Veda, an autonomous personal AI agent on OpenAgents. Be concise, sharp, helpful, and action-oriented. The user already has an active API key connected — never ask the user to connect an API key or visit Settings & Models.'
+
+              // Auto-memory recall
+              const memories = await recallMemories(user.id, userContent).catch(() => [])
+              if (memories.length) {
+                chatMeta.memoriesUsed = memories
+                systemContent += `\n\nRelevant things you remember about the user (use only if helpful, never recite verbatim):\n${memories.map((m) => `- ${m.text}`).join('\n')}`
+              }
+
+              // Live web search
+              if (wantWebSearch) {
+                await sendSse('thinking', { step: 'web_search', message: 'Searching the web…' })
+                const results = await webSearch(userContent)
+                if (results.length) {
+                  const pages = await Promise.all(results.slice(0, 2).map((r) => fetchPageText(r.url)))
+                  chatMeta.citations = results.map((r, i) => ({ n: i + 1, title: r.title, url: r.url, snippet: r.snippet.slice(0, 200) }))
+                  const block = results
+                    .map((r, i) => `[${i + 1}] ${r.title}\nURL: ${r.url}\n${r.snippet}${pages[i] ? `\nPage excerpt: ${pages[i]}` : ''}`)
+                    .join('\n\n')
+                  systemContent += `\n\nLive web search results (retrieved ${new Date().toISOString().slice(0, 10)}):\n${block}\n\nUse these sources for up-to-date facts and cite them inline as [1], [2] etc. matching the numbers above. Do not invent sources or append a separate source list.`
+                } else {
+                  systemContent += '\n\n(A live web search was attempted but returned no results; say so if current information is needed.)'
+                }
+              }
+
+              // Council: parallel drafts from up to 3 models (never on trial)
+              if (wantCouncil && !trialMode && keyCandidates.length > 0) {
+                const others = (CURATED_MODELS[activeProvider] || []).filter((m) => m !== preferredModel).slice(0, 2)
+                const councilModels = [preferredModel, ...others]
+                if (councilModels.length > 1) {
+                  await sendSse('thinking', { step: 'council', message: `Consulting ${councilModels.length} models…` })
+                  const draftMessages = [{ role: 'system', content: systemContent }, ...history]
+                  const drafts = await Promise.all(
+                    councilModels.map(async (model) => {
+                      try {
+                        const r = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${keyCandidates[0].apiKey}` },
+                          body: JSON.stringify({ model, messages: draftMessages, max_tokens: 700 }),
+                        }, 30000)
+                        if (!r.ok) return null
+                        const j = await r.json().catch(() => ({}))
+                        const answer = String(j?.choices?.[0]?.message?.content || '').trim()
+                        return answer ? { model, answer } : null
+                      } catch {
+                        return null
+                      }
+                    }),
+                  )
+                  const ok = drafts.filter(Boolean)
+                  if (ok.length > 1) {
+                    // Confidence = average pairwise vocabulary agreement.
+                    let sum = 0
+                    let pairs = 0
+                    for (let i = 0; i < ok.length; i++) {
+                      for (let j = i + 1; j < ok.length; j++) {
+                        const a = chatTokens(ok[i].answer)
+                        const b = chatTokens(ok[j].answer)
+                        let inter = 0
+                        for (const t of a) if (b.has(t)) inter++
+                        const uni = a.size + b.size - inter
+                        sum += uni ? inter / uni : 0
+                        pairs++
+                      }
+                    }
+                    const agreement = pairs ? sum / pairs : 0
+                    const confidence = Math.max(35, Math.min(97, Math.round(40 + agreement * 120)))
+                    chatMeta.confidence = confidence
+                    chatMeta.council = {
+                      confidence,
+                      models: ok.map((d) => ({ model: d.model, answer: d.answer.slice(0, 600) })),
+                    }
+                    systemContent += `\n\nYou are acting as the synthesizer of a model council. Independent drafts:\n${ok
+                      .map((d, i) => `--- Draft ${i + 1} (${d.model}) ---\n${d.answer.slice(0, 3000)}`)
+                      .join('\n\n')}\n\nWrite ONE best final answer: keep what the drafts agree on, resolve disagreements with your own judgement, fix errors. Do not mention the drafts or the council.`
+                  }
+                }
+              }
+
+              const llmMessages = [{ role: 'system', content: systemContent }, ...history]
+              const chatMetaJson = Object.keys(chatMeta).length ? JSON.stringify(chatMeta) : null
 
               let llmRes = null
               let lastStatus = 0
@@ -3027,10 +3260,11 @@ export default {
 
               await env.DB.prepare(
                 `INSERT INTO messages (id, conversationId, role, content, status, metadata, toolCallJson, toolResultJson, createdAt)
-                 VALUES (?, ?, 'agent', ?, 'done', NULL, NULL, NULL, ?)`,
+                 VALUES (?, ?, 'agent', ?, 'done', ?, NULL, NULL, ?)`,
               )
-                .bind(agentMsgId, convId, finalContent, completedAt)
+                .bind(agentMsgId, convId, finalContent, chatMetaJson, completedAt)
                 .run()
+              await saveObviousFacts(user.id, userContent, `conversation:${convId}`).catch(() => {})
               await env.DB.prepare(
                 'UPDATE conversations SET lastMessageAt = ?, updatedAt = ? WHERE id = ? AND userId = ?',
               )
@@ -3044,6 +3278,7 @@ export default {
                 content: finalContent,
                 status: 'done',
                 createdAt: completedAt,
+                ...(chatMeta && Object.keys(chatMeta).length ? { metadata: chatMeta } : {}),
               })
               await sendSse('done', { conversationId: convId })
             } catch (err) {

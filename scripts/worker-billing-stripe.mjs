@@ -62,10 +62,14 @@ export async function getUserPlanLimits(env, userId) {
   await ensureBillingSchema(env)
   const row = await env.DB.prepare('SELECT * FROM subscriptions WHERE user_id = ?').bind(userId).first().catch(() => null)
   let plan = 'free'
-  if (row && PLAN_LIMITS[row.plan] && ACTIVE_STATUSES.has(String(row.status || ''))) plan = row.plan
+  // PayPal plans are prepaid for a fixed period: expire them once the period ends.
+  const isPrepaid = String(row?.stripe_subscription_id || '').startsWith('paypal:')
+  const periodEndMs = row?.current_period_end ? Date.parse(row.current_period_end) : NaN
+  const expired = isPrepaid && Number.isFinite(periodEndMs) && periodEndMs < Date.now()
+  if (row && !expired && PLAN_LIMITS[row.plan] && ACTIVE_STATUSES.has(String(row.status || ''))) plan = row.plan
   return {
     plan,
-    status: row?.status || null,
+    status: expired ? 'expired' : row?.status || null,
     currentPeriodEnd: row?.current_period_end || null,
     stripeCustomerId: row?.stripe_customer_id || null,
     limits: { ...PLAN_LIMITS[plan] },
@@ -222,6 +226,12 @@ export async function handleBillingRoutes(ctx) {
       hasCustomer: Boolean(p.stripeCustomerId),
       plans: PLAN_CATALOGUE.map((c) => ({
         ...c,
+        priceLabel:
+          c.id === 'pro'
+            ? `$${env.PAYPAL_PRICE_PRO_USD || '20'} / ${env.PAYPAL_PERIOD_DAYS || '30'} days`
+            : c.id === 'team'
+              ? `$${env.PAYPAL_PRICE_TEAM_USD || '50'} / ${env.PAYPAL_PERIOD_DAYS || '30'} days`
+              : c.priceLabel,
         limits: toLimitsDto(PLAN_LIMITS[c.id]),
         purchasable: c.id !== 'free' && configured && Boolean(c.id === 'pro' ? env.STRIPE_PRICE_PRO : env.STRIPE_PRICE_TEAM),
       })),

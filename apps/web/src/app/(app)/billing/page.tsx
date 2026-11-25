@@ -5,7 +5,6 @@ import {
   AlertCircle,
   CheckCircle2,
   CreditCard,
-  ExternalLink,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -140,36 +139,6 @@ export default function BillingPage() {
     setBusyAction(null)
   }
 
-  async function handleCheckout(plan: 'pro' | 'team') {
-    setBusyAction(plan)
-    try {
-      const res = await sdk.client.post<{ url: string; id: string }>('/api/v1/billing/checkout', {
-        plan,
-      })
-      if (res.url) {
-        window.location.href = res.url
-      }
-    } catch (err: any) {
-      addToast('error', err?.message ?? 'Could not start Stripe checkout')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handlePortal() {
-    setBusyAction('portal')
-    try {
-      const res = await sdk.client.post<{ url: string }>('/api/v1/billing/portal')
-      if (res.url) {
-        window.location.href = res.url
-      }
-    } catch (err: any) {
-      addToast('error', err?.message ?? 'Could not open Stripe billing portal')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
   return (
     <div className="mx-auto max-w-[1440px] space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -185,17 +154,6 @@ export default function BillingPage() {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          {planState?.hasCustomer && planState.configured && (
-            <button
-              type="button"
-              onClick={() => void handlePortal()}
-              disabled={busyAction === 'portal'}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <ExternalLink className="h-4 w-4" />
-              {busyAction === 'portal' ? 'Opening Portal...' : 'Manage Subscription'}
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void loadBilling()}
@@ -222,13 +180,13 @@ export default function BillingPage() {
         </div>
       )}
 
-      {planState && !planState.configured && !paypal?.configured && (
+      {planState && paypal && !paypal.configured && (
         <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm text-emerald-800">
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
           <div>
-            <p className="font-semibold">Billing not configured yet</p>
+            <p className="font-semibold">Upgrades are temporarily unavailable</p>
             <p className="mt-0.5 text-xs text-emerald-700">
-              Paid upgrades are not available yet on this server (<code>STRIPE_SECRET_KEY</code> / price IDs not set). You are on the Free plan limits shown below.
+              PayPal checkout is being set up. You are on the Free plan limits shown below.
             </p>
           </div>
         </div>
@@ -332,7 +290,7 @@ export default function BillingPage() {
                   >
                     {isCurrent ? 'Active Free Plan' : 'Included Base Tier'}
                   </button>
-                ) : !planState?.configured && paypal?.configured ? (
+                ) : paypal?.configured ? (
                   <button
                     type="button"
                     onClick={() => void handlePayPalCheckout(plan.id as 'pro' | 'team')}
@@ -346,27 +304,14 @@ export default function BillingPage() {
                         ? 'Redirecting to PayPal...'
                         : `Upgrade with PayPal`}
                   </button>
-                ) : !planState?.configured ? (
-                  <a
-                    href={`mailto:support@openagents.us?subject=${encodeURIComponent(`${plan.name} Plan Waitlist`)}`}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 py-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Coming Soon • Join Waitlist
-                  </a>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleCheckout(plan.id as 'pro' | 'team')}
-                    disabled={isCurrent || !plan.purchasable || busyAction === plan.id}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                    disabled
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-2.5 text-xs font-semibold text-slate-500"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    {isCurrent
-                      ? 'Current Plan'
-                      : busyAction === plan.id
-                        ? 'Redirecting to Stripe...'
-                        : `Upgrade to ${plan.name}`}
+                    Checkout unavailable
                   </button>
                 )}
               </div>

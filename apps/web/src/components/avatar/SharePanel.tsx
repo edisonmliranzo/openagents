@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, ExternalLink, Loader2, Share2 } from 'lucide-react'
 import { sdk } from '@/stores/auth'
+import { ReceptionistSettings, type LibraryDoc, type ReceptionistFields } from './ReceptionistSettings'
 
-interface ShareSettings {
+interface ShareSettings extends ReceptionistFields {
   enabled: boolean
   slug: string
   greeting: string
@@ -16,6 +17,7 @@ interface ShareSettings {
 /** Avatar Studio panel: publish an avatar at /p/<slug> with owner-controlled cost limits. */
 export function SharePanel({ avatarId }: { avatarId: string | null | undefined }) {
   const [s, setS] = useState<ShareSettings | null>(null)
+  const [docs, setDocs] = useState<LibraryDoc[]>([])
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState('')
   const [copied, setCopied] = useState(false)
@@ -26,8 +28,38 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
     if (!avatarId) return
     sdk.client
       .get<ShareSettings>(`/api/v1/avatars/${avatarId}/share`)
-      .then(setS)
-      .catch(() => setS({ enabled: false, slug: '', greeting: '', dailyCap: 50, allowVoice: false, url: null }))
+      .then((res) =>
+        setS({
+          enabled: Boolean(res.enabled),
+          slug: res.slug || '',
+          greeting: res.greeting || '',
+          dailyCap: res.dailyCap ?? 50,
+          allowVoice: Boolean(res.allowVoice),
+          url: res.url ?? null,
+          documentIds: Array.isArray(res.documentIds) ? res.documentIds : [],
+          captureLeads: Boolean(res.captureLeads),
+          leadInstruction: res.leadInstruction || '',
+          webhookUrl: res.webhookUrl || '',
+        }),
+      )
+      .catch(() =>
+        setS({
+          enabled: false,
+          slug: '',
+          greeting: '',
+          dailyCap: 50,
+          allowVoice: false,
+          url: null,
+          documentIds: [],
+          captureLeads: false,
+          leadInstruction: '',
+          webhookUrl: '',
+        }),
+      )
+    sdk.client
+      .get<LibraryDoc[]>('/api/v1/library')
+      .then((list) => setDocs(Array.isArray(list) ? list : []))
+      .catch(() => setDocs([]))
   }, [avatarId])
 
   if (!avatarId) return null
@@ -44,8 +76,19 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
         greeting: next.greeting,
         dailyCap: next.dailyCap,
         allowVoice: next.allowVoice,
+        documentIds: next.documentIds,
+        captureLeads: next.captureLeads,
+        leadInstruction: next.leadInstruction,
+        webhookUrl: next.webhookUrl,
       })
-      setS(out)
+      setS({
+        ...next,
+        ...out,
+        documentIds: Array.isArray(out.documentIds) ? out.documentIds : next.documentIds,
+        captureLeads: out.captureLeads ?? next.captureLeads,
+        leadInstruction: out.leadInstruction ?? next.leadInstruction,
+        webhookUrl: out.webhookUrl ?? next.webhookUrl,
+      })
       setMsg(out.enabled ? 'Public page is live.' : 'Saved. Sharing is off.')
     } catch (err: any) {
       setMsg(err?.message || 'Could not save share settings')
@@ -145,6 +188,19 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
             )}
           </div>
           {msg && <p className="text-slate-500">{msg}</p>}
+          <ReceptionistSettings
+            avatarId={avatarId}
+            slug={s.slug}
+            enabled={s.enabled}
+            value={{
+              documentIds: s.documentIds,
+              captureLeads: s.captureLeads,
+              leadInstruction: s.leadInstruction,
+              webhookUrl: s.webhookUrl,
+            }}
+            docs={docs}
+            onChange={(patch) => setS((prev) => (prev ? { ...prev, ...patch } : prev))}
+          />
         </div>
       )}
     </section>

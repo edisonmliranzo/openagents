@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
+  Camera,
   Check,
+  Eye,
   Film,
+  MonitorUp,
   Mic,
   MicOff,
   Phone,
@@ -21,6 +24,7 @@ import {
   X,
 } from 'lucide-react'
 import { sdk } from '@/stores/auth'
+import { sendVisionTurn, useVisionShare } from '@/components/avatar/useVisionShare'
 import { SpeechQueue, speak, stopSpeaking, takeSentences } from '@/lib/voice'
 import {
   AVATAR_PERSONAS,
@@ -124,6 +128,9 @@ export default function PhoneAgentPage() {
   const [interimText, setInterimText] = useState('')
   const [manualInput, setManualInput] = useState('')
   const [liveTurns, setLiveTurns] = useState<PhoneTurn[]>([])
+  const vision = useVisionShare()
+  const liveTurnsRef = useRef<PhoneTurn[]>([])
+  liveTurnsRef.current = liveTurns
   const [liveConvId, setLiveConvId] = useState<string | null>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const bargeRef = useRef<SpeechRecognitionLike | null>(null)
@@ -289,10 +296,29 @@ export default function PhoneAgentPage() {
       setInterimText('')
       speechQueueRef.current?.stop()
       const userTurn: PhoneTurn = { role: 'caller', text: opts?.displayText || clean, at: new Date().toISOString() }
+      const priorTurns = liveTurnsRef.current
       setLiveTurns((prev) => [...prev, userTurn])
       setCallState('thinking')
       const at = new Date().toISOString()
       const langName = CALL_LANGUAGES.find((l) => l.code === callLang)?.label ?? 'English'
+
+      // Vision turn: attach the current screen/camera frame when sharing.
+      const frame = vision.active ? vision.captureFrame() : null
+      if (frame) {
+        try {
+          const langNote = callLang === 'en-US' ? '' : `\n\n[Reply in ${langName}.]`
+          const reply = await sendVisionTurn({
+            transcript: clean + langNote,
+            imageBase64: frame,
+            history: priorTurns.slice(-10).map((t) => ({ role: t.role, text: t.text })),
+          })
+          setLiveTurns((prev) => [...prev, { role: 'agent', text: reply, at }])
+          await speakAgentReply(reply)
+          return
+        } catch (e) {
+          setError(cleanError(e, 'Vision request failed') + ' — answering without the image.')
+        }
+      }
       const prompt =
         callLang === 'en-US'
           ? clean
@@ -364,8 +390,28 @@ export default function PhoneAgentPage() {
         await speakAgentReply(fallback)
       }
     },
-    [liveConvId, displayAvatarName, speakAgentReply, speakerOn, newSpeechQueue, callLang],
+    [liveConvId, displayAvatarName, speakAgentReply, speakerOn, newSpeechQueue, callLang, vision.active, vision.captureFrame],
   )
+
+  const toggleVision = useCallback(
+    async (kind: 'screen' | 'camera') => {
+      try {
+        await vision.toggle(kind)
+      } catch (e) {
+        const name = (e as { name?: string })?.name
+        if (name !== 'NotAllowedError' && name !== 'AbortError') {
+          setError(cleanError(e, kind === 'screen' ? 'Could not share screen' : 'Could not start camera'))
+        }
+      }
+    },
+    [vision.toggle],
+  )
+
+  const handleLook = useCallback(() => {
+    if (!vision.active) return
+    stopSpeaking()
+    void sendVoiceCallTurn('Describe what you see right now.', { displayText: '👀 Look' })
+  }, [vision.active, sendVoiceCallTurn])
 
   const startMicCapture = useCallback(() => {
     if (muted) return
@@ -597,6 +643,7 @@ export default function PhoneAgentPage() {
   }
 
   function handleEndLiveCall() {
+    vision.stop()
     speechQueueRef.current?.stop()
     speechQueueRef.current = null
     stopSpeaking()
@@ -820,6 +867,49 @@ export default function PhoneAgentPage() {
                   >
                     {speakerOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleVision('screen')}
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-full border transition ${
+                      vision.source === 'screen'
+                        ? 'border-sky-400/50 bg-sky-500/20 text-sky-300'
+                        : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                    }`}
+                    title={vision.source === 'screen' ? 'Stop sharing screen' : 'Share screen'}
+                  >
+                    <MonitorUp className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleVision('camera')}
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-full border transition ${
+                      vision.source === 'camera'
+                        ? 'border-sky-400/50 bg-sky-500/20 text-sky-300'
+                        : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                    }`}
+                    title={vision.source === 'camera' ? 'Turn camera off' : 'Camera'}
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+                  {vision.active && (
+                    <button
+                      type="button"
+                      onClick={handleLook}
+                      disabled={callState === 'thinking'}
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+                      title="Ask the avatar to describe what it sees"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> Look
+                    </button>
+                  )}
+                  {vision.active && (
+                    <div className="fixed bottom-4 right-4 z-50 overflow-hidden rounded-xl border border-white/20 bg-black shadow-2xl">
+                      <video ref={vision.videoRef} muted playsInline autoPlay className="h-auto w-48 sm:w-56" />
+                      <span className="absolute left-2 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        {vision.source === 'screen' ? 'Sharing screen' : 'Camera'}
+                      </span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={handleEndLiveCall}

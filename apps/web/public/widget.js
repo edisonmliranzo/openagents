@@ -1,10 +1,13 @@
 (function () {
-  var script = document.currentScript || document.querySelector('script[data-openagents-slug]');
+  var script = document.currentScript || document.querySelector('script[data-avatar],script[data-openagents-slug]');
   if (!script) return;
-  var slug = script.getAttribute('data-openagents-slug');
+  var avatarSlug = script.getAttribute('data-avatar');
+  var slug = avatarSlug || script.getAttribute('data-openagents-slug');
   if (!slug) return;
+  if (window.__openagentsWidget) return;
+  window.__openagentsWidget = true;
   var baseUrl = (script.getAttribute('data-openagents-url') || new URL(script.src, window.location.href).origin).replace(/\/$/, '');
-  var accent = script.getAttribute('data-openagents-color') || '#10b981';
+  var accent = script.getAttribute('data-color') || script.getAttribute('data-openagents-color') || (avatarSlug ? '#e11d48' : '#10b981');
 
   var btn = document.createElement('button');
   btn.setAttribute('aria-label', 'Open OpenAgents Chat');
@@ -45,18 +48,25 @@
   ].join(';');
 
   var iframe = document.createElement('iframe');
-  iframe.src = baseUrl + '/a/' + encodeURIComponent(slug) + '?embed=1&origin=' + encodeURIComponent(window.location.origin);
+  iframe.src = avatarSlug
+    ? baseUrl + '/p?u=' + encodeURIComponent(avatarSlug) + '&embed=1'
+    : baseUrl + '/a/' + encodeURIComponent(slug) + '?embed=1&origin=' + encodeURIComponent(window.location.origin);
+  iframe.setAttribute('allow', 'autoplay');
   iframe.style.cssText = 'width:100%;height:100%;border:0;background:#0b0f19;';
   iframe.setAttribute('title', 'OpenAgents Assistant');
   frameWrap.appendChild(iframe);
 
   var open = false;
+  var loaded = false;
+  var realSrc = iframe.src;
+  iframe.removeAttribute('src');
   btn.addEventListener('click', function () {
     open = !open;
+    if (open && !loaded) { iframe.src = realSrc; loaded = true; }
     frameWrap.style.display = open ? 'block' : 'none';
     btn.textContent = open ? '\u2715' : '\uD83D\uDCAC';
   });
 
-  document.body.appendChild(frameWrap);
-  document.body.appendChild(btn);
+  function mount() { document.body.appendChild(frameWrap); document.body.appendChild(btn); }
+  if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
 })();
