@@ -358,47 +358,97 @@ const TEXT_EXTENSIONS = new Set([
   'log', 'sql', 'graphql', 'toml', 'ini', 'cfg', 'conf',
 ])
 
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024
+const MAX_TEXT_BYTES = 60 * 1024
+
 function isTextFile(file: File): boolean {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
-  return file.type.startsWith('text/') || TEXT_EXTENSIONS.has(ext)
+  return file.type.startsWith('text/') || file.type === 'application/json' || TEXT_EXTENSIONS.has(ext)
 }
 
-function readFileAsAttachment(file: File): Promise<AttachedFile> {
+function estimateDataUrlBytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(',')
+  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl
+  return Math.floor((b64.length * 3) / 4)
+}
+
+function compressImageToJpegDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
-    const isImage = file.type.startsWith('image/')
-    const reader = new FileReader()
-
-    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`))
-
-    if (isImage) {
-      reader.onload = () => resolve({
-        name: file.name,
-        mimeType: file.type,
-        size: file.size,
-        content: reader.result as string,
-        isImage: true,
-      })
-      reader.readAsDataURL(file)
-    } else if (isTextFile(file)) {
-      reader.onload = () => resolve({
-        name: file.name,
-        mimeType: file.type || 'text/plain',
-        size: file.size,
-        content: reader.result as string,
-        isImage: false,
-      })
-      reader.readAsText(file)
-    } else {
-      // Binary file — include name and size as metadata only
-      resolve({
-        name: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        size: file.size,
-        content: '',
-        isImage: false,
-      })
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const maxDim = 1280
+        let { width, height } = img
+        if (width > maxDim || height > maxDim) {
+          const scale = maxDim / Math.max(width, height)
+          width = Math.max(1, Math.round(width * scale))
+          height = Math.max(1, Math.round(height * scale))
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl)
+          reject(new Error(`Could not compress ${file.name}`))
+          return
+        }
+        ctx.drawImage(img, 0, 0, width, height)
+        URL.revokeObjectURL(objectUrl)
+        let dataUrl = canvas.toDataURL('image/jpeg', 0.82)
+        if (estimateDataUrlBytes(dataUrl) > MAX_IMAGE_BYTES) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.62)
+        }
+        if (estimateDataUrlBytes(dataUrl) > MAX_IMAGE_BYTES) {
+          reject(new Error(`${file.name} exceeds the 1.5MB image limit even after compression.`))
+          return
+        }
+        resolve(dataUrl)
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl)
+        reject(err instanceof Error ? err : new Error(`Failed to process ${file.name}`))
+      }
     }
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error(`Failed to load image ${file.name}`))
+    }
+    img.src = objectUrl
   })
+}
+
+async function readFileAsAttachment(file: File): Promise<AttachedFile> {
+  const isImage = file.type.startsWith('image/')
+  if (isImage) {
+    if (file.size > MAX_IMAGE_BYTES * 8) {
+      throw new Error(`${file.name} is too large (max 1.5MB).`)
+    }
+    const dataUrl = await compressImageToJpegDataUrl(file)
+    return {
+      name: file.name,
+      mimeType: 'image/jpeg',
+      size: estimateDataUrlBytes(dataUrl),
+      content: dataUrl,
+      isImage: true,
+    }
+  }
+
+  if (isTextFile(file)) {
+    if (file.size > MAX_TEXT_BYTES) {
+      throw new Error(`${file.name} exceeds the 60KB text file limit.`)
+    }
+    const text = await file.text()
+    return {
+      name: file.name,
+      mimeType: file.type || 'text/plain',
+      size: file.size,
+      content: text.slice(0, MAX_TEXT_BYTES),
+      isImage: false,
+    }
+  }
+
+  throw new Error(`Unsupported file type: ${file.name}. Attach an image or text/code/CSV/MD/JSON file.`)
 }
 
 function buildFileBlock(file: AttachedFile): string {
@@ -409,10 +459,7 @@ function buildFileBlock(file: AttachedFile): string {
       : `${(file.size / (1024 * 1024)).toFixed(1)} MB`
 
   if (file.isImage) {
-    return [
-      `[Attached image: ${file.name} (${sizeLabel})]`,
-      `data:${file.mimeType};base64,${file.content}`,
-    ].join('\n')
+    return `[Attached image: ${file.name} (${sizeLabel})]`
   }
 
   if (!file.content) {
@@ -493,6 +540,29 @@ export function ChatWindow({
   const [operatorMessages, setOperatorMessages] = useState<Message[]>([])
   const [controlsExpanded, setControlsExpanded] = useState(false)
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([])
+  const [isDraggingFile, setIsDraggingFile] = useState(false)
+  const [visionBusy, setVisionBusy] = useState(false)
+  const [composerToast, setComposerToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const composerToastTimerRef = useRef<number | null>(null)
+  const showComposerToast = useCallback((text: string, kind: 'success' | 'error' = 'success') => {
+    setComposerToast({ kind, text })
+    if (composerToastTimerRef.current) {
+      window.clearTimeout(composerToastTimerRef.current)
+    }
+    composerToastTimerRef.current = window.setTimeout(() => {
+      setComposerToast(null)
+      composerToastTimerRef.current = null
+    }, 4200)
+  }, [])
+  const extraSlashCommands = useMemo(
+    () => [
+      { id: 'council', label: '/council', description: 'Ask multiple AI models and compare answers', icon: <BrainCircuit size={14} />, template: '/council ' },
+      { id: 'task', label: '/task', description: 'Create a new task directly from chat', icon: <LayoutList size={14} />, template: '/task ' },
+      { id: 'remember', label: '/remember', description: 'Save a fact to your long-term memory', icon: <Sparkles size={14} />, template: '/remember ' },
+      { id: 'briefing', label: '/briefing', description: 'Generate your daily briefing now', icon: <Command size={14} />, template: '/briefing' },
+    ],
+    [],
+  )
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
   const [modelSearchQuery, setModelSearchQuery] = useState('')
   const [modelPickerAnchor, setModelPickerAnchor] = useState<{ top: number; left: number } | null>(null)
@@ -1181,6 +1251,63 @@ export function ChatWindow({
       return
     }
 
+    // Quick slash commands: /task, /remember, /briefing, /search, /council
+    if (parsed && ['task', 'remember', 'briefing'].includes(parsed.id)) {
+      setSlashQuery(null)
+      setMentionQuery(null)
+      if (parsed.id === 'task') {
+        if (!parsed.arg) {
+          showComposerToast('Usage: /task <title>', 'error')
+          return
+        }
+        setInput('')
+        try {
+          await sdk.client.post('/api/v1/tasks', { title: parsed.arg })
+          showComposerToast(`Task created: ${parsed.arg}`)
+        } catch (err) {
+          showComposerToast(formatCommandError(err, 'Failed to create task.'), 'error')
+        }
+        return
+      }
+      if (parsed.id === 'remember') {
+        if (!parsed.arg) {
+          showComposerToast('Usage: /remember <fact>', 'error')
+          return
+        }
+        setInput('')
+        try {
+          await sdk.client.post('/api/v1/memory', { type: 'fact', content: parsed.arg })
+          showComposerToast(`Remembered: ${parsed.arg.slice(0, 80)}`)
+        } catch (err) {
+          showComposerToast(formatCommandError(err, 'Failed to save memory.'), 'error')
+        }
+        return
+      }
+      if (parsed.id === 'briefing') {
+        setInput('')
+        try {
+          await sdk.client.post('/api/v1/briefing/generate', {})
+          showComposerToast('Daily briefing generated.')
+        } catch (err) {
+          showComposerToast(formatCommandError(err, 'Failed to generate briefing.'), 'error')
+        }
+        return
+      }
+    }
+
+    let forcedWebSearch = false
+    let forcedCouncil = false
+    let effectiveDisplayContent = displayContent
+    if (parsed && (parsed.id === 'search' || parsed.id === 'council')) {
+      if (!parsed.arg) {
+        showComposerToast(`Usage: /${parsed.id} <query>`, 'error')
+        return
+      }
+      if (parsed.id === 'search') forcedWebSearch = true
+      if (parsed.id === 'council') forcedCouncil = true
+      effectiveDisplayContent = parsed.arg
+    }
+
     // @all 4-Agent Roundtable shortcut inline in chat
     if (displayContent.toLowerCase().startsWith('@all ')) {
       const topic = displayContent.slice(5).trim()
@@ -1209,9 +1336,70 @@ export function ChatWindow({
     const files = attachedFiles
     setAttachedFiles([])
 
+    // Vision turn when an image is attached
+    const imageFile = files.find((f) => f.isImage)
+    if (imageFile) {
+      const textFiles = files.filter((f) => !f.isImage)
+      const textPrefix = textFiles.length > 0 ? `${textFiles.map(buildFileBlock).join('\n\n')}\n\n` : ''
+      const transcript = `${textPrefix}${effectiveDisplayContent || 'Describe this image'}`
+      const fileNames = ` [${files.map((f) => f.name).join(', ')}]`
+      const userBubbleText = effectiveDisplayContent ? `${effectiveDisplayContent}${fileNames}` : `Describe this image${fileNames}`
+      const nowMs = Date.now()
+      const userMsgId = `vision-user-${nowMs}`
+      const agentMsgId = `vision-agent-${nowMs + 1}`
+      const convId = activeConversationId ?? '__local__'
+      const history = visibleMessages
+        .filter((m) => m.role === 'user' || m.role === 'agent')
+        .slice(-10)
+        .map((m) => ({
+          role: m.role === 'agent' ? 'assistant' : 'user',
+          content: m.content,
+        }))
+
+      setOperatorMessages((prev) => [
+        ...prev,
+        {
+          id: userMsgId,
+          conversationId: convId,
+          role: 'user',
+          content: userBubbleText,
+          status: 'done',
+          createdAt: new Date(nowMs).toISOString(),
+        },
+        {
+          id: agentMsgId,
+          conversationId: convId,
+          role: 'agent',
+          content: '',
+          status: 'streaming',
+          createdAt: new Date(nowMs + 1).toISOString(),
+        },
+      ])
+      setVisionBusy(true)
+      try {
+        const res = await sdk.client.post<{ reply: string; model?: string; provider?: string }>(
+          '/api/v1/vision/turn',
+          { transcript, imageBase64: imageFile.content, history },
+        )
+        const replyText = res?.reply?.trim() || 'No response from vision model.'
+        setOperatorMessages((prev) =>
+          prev.map((m) => (m.id === agentMsgId ? { ...m, content: replyText, status: 'done' } : m)),
+        )
+      } catch (err) {
+        const errMsg = formatCommandError(err, 'Vision request failed.')
+        showComposerToast(errMsg, 'error')
+        setOperatorMessages((prev) =>
+          prev.map((m) => (m.id === agentMsgId ? { ...m, content: errMsg, status: 'error' } : m)),
+        )
+      } finally {
+        setVisionBusy(false)
+      }
+      return
+    }
+
     const fileBlocks = files.map(buildFileBlock).join('\n\n')
-    const userText = displayContent || '(see attached file)'
-    const expanded = expandSlashCommand(userText)
+    const userText = effectiveDisplayContent || '(see attached file)'
+    const expanded = forcedWebSearch || forcedCouncil ? userText : expandSlashCommand(userText)
     const pinned = buildPinnedContextBlock(pinnedItems)
 
     const contextPrefix = fileBlocks ? `${fileBlocks}\n\n` : ''
@@ -1242,6 +1430,8 @@ export function ChatWindow({
       displayContent: displayWithFiles || displayContent,
       mode: assistantMode,
       ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+      ...(forcedWebSearch || webSearchOn ? { webSearch: true } : {}),
+      ...(forcedCouncil || councilOn ? { council: true } : {}),
     })
   }
 
@@ -1249,16 +1439,49 @@ export function ChatWindow({
     await dispatchMessage(input)
   }
 
+  async function attachFiles(files: File[]) {
+    if (!files.length) return
+    const results = await Promise.allSettled(files.map(readFileAsAttachment))
+    const loaded: AttachedFile[] = []
+    const errors: string[] = []
+    for (const r of results) {
+      if (r.status === 'fulfilled') loaded.push(r.value)
+      else errors.push(formatCommandError(r.reason, 'Could not attach file.'))
+    }
+    if (loaded.length > 0) {
+      setAttachedFiles((prev) => [...prev, ...loaded])
+    }
+    if (errors.length > 0) {
+      showComposerToast(errors[0], 'error')
+    }
+  }
+
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? [])
-    if (!files.length) return
     // reset input so same file can be re-attached if removed
     e.target.value = ''
-    const results = await Promise.allSettled(files.map(readFileAsAttachment))
-    const loaded = results
-      .filter((r): r is PromiseFulfilledResult<AttachedFile> => r.status === 'fulfilled')
-      .map((r) => r.value)
-    setAttachedFiles((prev) => [...prev, ...loaded])
+    await attachFiles(files)
+  }
+
+  function handleComposerDragOver(e: React.DragEvent) {
+    if (!e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    if (!isDraggingFile) setIsDraggingFile(true)
+  }
+
+  function handleComposerDragLeave(e: React.DragEvent) {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+    setIsDraggingFile(false)
+  }
+
+  function handleComposerDrop(e: React.DragEvent) {
+    e.preventDefault()
+    setIsDraggingFile(false)
+    const files = Array.from(e.dataTransfer?.files ?? [])
+    if (files.length > 0) {
+      void attachFiles(files)
+    }
   }
 
   async function handleQuickPrompt(prompt: string) {
@@ -1884,9 +2107,30 @@ export function ChatWindow({
                 </div>
               </div>
             )}
+            {composerToast && (
+              <div
+                className={clsx(
+                  'mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium',
+                  composerToast.kind === 'error'
+                    ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300',
+                )}
+              >
+                <span className="truncate">{composerToast.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setComposerToast(null)}
+                  className="shrink-0 opacity-70 hover:opacity-100"
+                  aria-label="Dismiss notification"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
             {slashQuery !== null && (
               <SlashCommandPalette
                 query={slashQuery}
+                extraCommands={extraSlashCommands}
                 onSelect={(cmd) => { setInput(cmd.template); setSlashQuery(null); focusComposer() }}
                 onClose={() => setSlashQuery(null)}
               />
@@ -1925,12 +2169,20 @@ export function ChatWindow({
               </div>
             )}
 
-            <div className="oa-composer overflow-hidden">
+            <div
+              onDragOver={handleComposerDragOver}
+              onDragLeave={handleComposerDragLeave}
+              onDrop={handleComposerDrop}
+              className={clsx(
+                'oa-composer overflow-hidden transition',
+                isDraggingFile && 'ring-2 ring-rose-500/60 bg-rose-50/40 dark:bg-rose-500/10',
+              )}
+            >
               {/* File chips */}
               {attachedFiles.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 px-5 pt-4">
                   {attachedFiles.map((file, idx) => (
-                    <div key={`${file.name}-${idx}`} className="inline-flex items-center gap-1.5 rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-2 py-1 text-[11px] text-[#344054] dark:border-[#2d3347] dark:bg-[#141824]">
+                    <div key={`${file.name}-${idx}`} className="inline-flex items-center gap-1.5 rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-2 py-1 text-[11px] text-[#344054] dark:border-[#2d3347] dark:bg-[#141824] dark:text-[#c9d1e0]">
                       {file.isImage ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={file.content} alt={file.name || 'Attached chat image preview'} className="h-5 w-5 rounded object-cover" />
@@ -1944,14 +2196,30 @@ export function ChatWindow({
                 </div>
               )}
 
+              {input.startsWith('/') && (
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 bg-slate-50/70 px-4 py-1.5 text-[11px] text-slate-500 dark:border-[#2d3347] dark:bg-[#141824]/80 dark:text-slate-400">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">Slash:</span>
+                  {['/search ', '/council ', '/task ', '/remember ', '/briefing'].map((cmd) => (
+                    <button
+                      key={cmd}
+                      type="button"
+                      onClick={() => { setInput(cmd); setSlashQuery(null); focusComposer() }}
+                      className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 shadow-sm ring-1 ring-slate-200/80 transition hover:text-rose-600 dark:bg-[#1a1f2e] dark:text-slate-200 dark:ring-[#2d3347]"
+                    >
+                      {cmd.trim()}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <textarea
                 ref={textareaRef}
                 value={input}
                 onChange={handleInputChange}
                 onKeyDown={handleKey}
-                disabled={isStreaming}
+                disabled={isStreaming || visionBusy}
                 rows={3}
-                placeholder={assistantModeDefinition.placeholder}
+                placeholder={isDraggingFile ? 'Drop image or file to attach…' : assistantModeDefinition.placeholder}
                 className="max-h-48 min-h-[88px] w-full resize-none bg-transparent px-5 pt-4 text-[15px] text-[#101828] outline-none placeholder:text-[#98a2b3] disabled:cursor-not-allowed disabled:opacity-60 dark:text-white"
               />
 
@@ -1962,11 +2230,12 @@ export function ChatWindow({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={isStreaming}
+                    disabled={isStreaming || visionBusy}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#e4e7ec] bg-white text-[#475467] transition hover:bg-[#f1f3f7] dark:border-[#2d3347] dark:bg-[#1a1f2e] dark:text-[#a1a1aa]"
-                    title="Attach files"
+                    title="Attach file or image (or drag & drop)"
+                    aria-label="Attach file or image"
                   >
-                    <Plus size={14} />
+                    <Paperclip size={14} />
                   </button>
 
                   <div ref={mcpPickerRef} className="relative">
@@ -2096,9 +2365,30 @@ export function ChatWindow({
           )}
 
           <div className="border-t border-slate-200/70 bg-white/70 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-xl dark:border-[#2d3347] dark:bg-[#141824]/70 sm:px-6">
+            {composerToast && (
+              <div
+                className={clsx(
+                  'mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium',
+                  composerToast.kind === 'error'
+                    ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300',
+                )}
+              >
+                <span className="truncate">{composerToast.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setComposerToast(null)}
+                  className="shrink-0 opacity-70 hover:opacity-100"
+                  aria-label="Dismiss notification"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
             {slashQuery !== null && (
               <SlashCommandPalette
                 query={slashQuery}
+                extraCommands={extraSlashCommands}
                 onSelect={(cmd) => { setInput(cmd.template); setSlashQuery(null); focusComposer() }}
                 onClose={() => setSlashQuery(null)}
               />
@@ -2154,7 +2444,30 @@ export function ChatWindow({
               </div>
             )}
 
-            <div className="oa-composer overflow-hidden">
+            <div
+              onDragOver={handleComposerDragOver}
+              onDragLeave={handleComposerDragLeave}
+              onDrop={handleComposerDrop}
+              className={clsx(
+                'oa-composer overflow-hidden transition',
+                isDraggingFile && 'ring-2 ring-rose-500/60 bg-rose-50/40 dark:bg-rose-500/10',
+              )}
+            >
+              {input.startsWith('/') && (
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 bg-slate-50/70 px-3.5 py-1.5 text-[11px] text-slate-500 dark:border-[#2d3347] dark:bg-[#141824]/80 dark:text-slate-400">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">Slash:</span>
+                  {['/search ', '/council ', '/task ', '/remember ', '/briefing'].map((cmd) => (
+                    <button
+                      key={cmd}
+                      type="button"
+                      onClick={() => { setInput(cmd); setSlashQuery(null); focusComposer() }}
+                      className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 shadow-sm ring-1 ring-slate-200/80 transition hover:text-rose-600 dark:bg-[#1a1f2e] dark:text-slate-200 dark:ring-[#2d3347]"
+                    >
+                      {cmd.trim()}
+                    </button>
+                  ))}
+                </div>
+              )}
               {ghostSuggestion && (
                 <div className="flex items-center justify-between gap-2 border-b border-sky-500/15 bg-sky-500/[0.04] px-3.5 py-1 text-[11px] text-slate-500 dark:text-slate-400">
                   <div className="truncate">
@@ -2180,8 +2493,9 @@ export function ChatWindow({
                 value={input}
                 onChange={handleInputChange}
                 onKeyDown={handleKey}
+                disabled={visionBusy}
                 rows={1}
-                placeholder={isStreaming ? 'Steer the current run…' : 'Ask anything'}
+                placeholder={isDraggingFile ? 'Drop image or file to attach…' : isStreaming ? 'Steer the current run…' : 'Ask anything'}
                 className="max-h-40 min-h-[48px] w-full resize-none bg-transparent px-4 pt-4 text-base text-[#101828] outline-none placeholder:text-[#a1a1aa] disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm dark:text-white"
               />
               <div className="flex flex-wrap items-center justify-between gap-y-2 border-t border-[#f2f4f7] px-3 py-2.5 dark:border-[#2d3347]">
@@ -2191,11 +2505,12 @@ export function ChatWindow({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={isStreaming}
+                    disabled={isStreaming || visionBusy}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#e4e7ec] bg-white text-[#475467] transition hover:bg-[#f1f3f7] dark:border-[#2d3347] dark:bg-[#1a1f2e] dark:text-[#a1a1aa]"
-                    title="Attach files"
+                    title="Attach file or image (or drag & drop)"
+                    aria-label="Attach file or image"
                   >
-                    <Plus size={14} />
+                    <Paperclip size={14} />
                   </button>
 
                   <div ref={mcpPickerRef} className="relative">

@@ -40,6 +40,7 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
           captureLeads: Boolean(res.captureLeads),
           leadInstruction: res.leadInstruction || '',
           webhookUrl: res.webhookUrl || '',
+          bookingUrl: res.bookingUrl || '',
         }),
       )
       .catch(() =>
@@ -54,6 +55,7 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
           captureLeads: false,
           leadInstruction: '',
           webhookUrl: '',
+          bookingUrl: '',
         }),
       )
     sdk.client
@@ -80,6 +82,7 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
         captureLeads: next.captureLeads,
         leadInstruction: next.leadInstruction,
         webhookUrl: next.webhookUrl,
+        bookingUrl: next.bookingUrl,
       })
       setS({
         ...next,
@@ -88,6 +91,7 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
         captureLeads: out.captureLeads ?? next.captureLeads,
         leadInstruction: out.leadInstruction ?? next.leadInstruction,
         webhookUrl: out.webhookUrl ?? next.webhookUrl,
+        bookingUrl: out.bookingUrl ?? next.bookingUrl,
       })
       setMsg(out.enabled ? 'Public page is live.' : 'Saved. Sharing is off.')
     } catch (err: any) {
@@ -197,6 +201,7 @@ export function SharePanel({ avatarId }: { avatarId: string | null | undefined }
               captureLeads: s.captureLeads,
               leadInstruction: s.leadInstruction,
               webhookUrl: s.webhookUrl,
+              bookingUrl: s.bookingUrl,
             }}
             docs={docs}
             onChange={(patch) => setS((prev) => (prev ? { ...prev, ...patch } : prev))}

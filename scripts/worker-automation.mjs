@@ -19,6 +19,17 @@ const MAX_JOBS_PER_RUN = 20
 const MAX_BRIEFINGS_PER_RUN = 20
 const TG_HISTORY = 12
 const TG_MAX_MSG = 3900
+const TG_MAX_PHOTO_BYTES = 1.5 * 1024 * 1024
+
+const TG_VISION_HINTS = [/gpt-4o/i, /gpt-4\.1/i, /gpt-5/i, /gpt-6/i, /o3|o4/i, /claude/i, /gemini/i, /vision/i, /-vl\b|vl-/i, /llava/i, /pixtral/i, /grok-(2-vision|4)/i, /llama-?4/i, /qwen.*vl/i]
+const TG_NON_VISION_PROVIDERS = new Set(['deepseek', 'groq'])
+const TG_DEFAULT_VISION_MODEL = {
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-sonnet-4-5',
+  google: 'gemini-2.5-flash',
+  openrouter: 'openai/gpt-4o-mini',
+  apisrouter: 'claude-sonnet-5.5',
+}
 
 let autoSchemaReady = false
 async function ensureAutoSchema(env) {
@@ -381,6 +392,168 @@ async function transcribeVoice(env, h, userId, token, fileId) {
   return text ? { text } : { error: 'Transcription failed.' }
 }
 
+function bytesToBase64(bytes) {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function looksVisionModel(model) {
+  return TG_VISION_HINTS.some((re) => re.test(String(model || '')))
+}
+
+async function downloadTelegramPhoto(token, fileId) {
+  const fRes = await fetch(
+    `https://api.telegram.org/bot${encodeURIComponent(token)}/getFile?file_id=${encodeURIComponent(fileId)}`,
+    { signal: AbortSignal.timeout(6000) },
+  ).catch(() => null)
+  const fData = fRes ? await fRes.json().catch(() => ({})) : {}
+  const filePath = fData?.result?.file_path
+  if (!filePath) return { error: 'Could not fetch photo metadata from Telegram.' }
+  if (Number(fData?.result?.file_size || 0) > TG_MAX_PHOTO_BYTES) {
+    return { error: 'Photo is too large (max 1.5MB). Please send a smaller image.' }
+  }
+  const imgRes = await fetch(`https://api.telegram.org/file/bot${encodeURIComponent(token)}/${filePath}`, {
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => null)
+  if (!imgRes || !imgRes.ok) return { error: 'Could not download photo from Telegram.' }
+  const buf = await imgRes.arrayBuffer().catch(() => null)
+  if (!buf || buf.byteLength === 0) return { error: 'Downloaded photo was empty.' }
+  if (buf.byteLength > TG_MAX_PHOTO_BYTES) {
+    return { error: 'Photo is too large (max 1.5MB). Please send a smaller image.' }
+  }
+  const lower = String(filePath).toLowerCase()
+  const mime = lower.endsWith('.png') ? 'image/png' : lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg'
+  const b64 = bytesToBase64(new Uint8Array(buf))
+  return { mime, b64, dataUrl: `data:${mime};base64,${b64}` }
+}
+
+async function callUserVisionLlm(env, h, userId, system, history, promptText, photo) {
+  if (typeof h?.getUserApiKeyCandidates !== 'function') {
+    return { error: 'Vision is not available right now.' }
+  }
+  const settings = await env.DB.prepare('SELECT preferredProvider, preferredModel FROM user_settings WHERE userId = ?')
+    .bind(userId)
+    .first()
+    .catch(() => null)
+  let provider = settings?.preferredProvider || 'apisrouter'
+  let model = String(settings?.preferredModel || '').trim()
+  let keys = await h.getUserApiKeyCandidates(env, userId, provider).catch(() => [])
+  if (!keys.length || TG_NON_VISION_PROVIDERS.has(provider)) {
+    const anyRow = await env.DB.prepare(
+      "SELECT provider FROM llm_keys WHERE userId = ? AND apiKey IS NOT NULL AND provider NOT IN ('deepseek', 'groq', 'ollama') ORDER BY updatedAt DESC LIMIT 1",
+    )
+      .bind(userId)
+      .first()
+      .catch(() => null)
+    if (anyRow?.provider) {
+      provider = anyRow.provider
+      model = ''
+      keys = await h.getUserApiKeyCandidates(env, userId, provider).catch(() => [])
+    }
+  }
+  if (!keys.length) {
+    return { error: '📷 Photo vision needs a vision-capable LLM API key (OpenAI, Anthropic, Gemini, OpenRouter, or APIsRouter) in your OpenAgents settings.' }
+  }
+  if (TG_NON_VISION_PROVIDERS.has(provider) || (provider === 'ollama' && !looksVisionModel(model))) {
+    return { error: `📷 Your configured provider (${provider}) does not support image vision. Add an OpenAI, Anthropic, Gemini, or APIsRouter key in settings.` }
+  }
+  if (!model || !looksVisionModel(model)) {
+    model = TG_DEFAULT_VISION_MODEL[provider] || model || 'gpt-4o-mini'
+  }
+
+  for (const k of keys) {
+    let res = null
+    if (provider === 'anthropic') {
+      const msgs = []
+      for (const m of history) {
+        if (msgs.length && msgs[msgs.length - 1].role === m.role) msgs[msgs.length - 1].content += `\n${m.content}`
+        else msgs.push({ role: m.role, content: m.content })
+      }
+      while (msgs.length && msgs[0].role !== 'user') msgs.shift()
+      if (msgs.length && msgs[msgs.length - 1].role === 'user') msgs.pop()
+      msgs.push({
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: photo.mime, data: photo.b64 } },
+          { type: 'text', text: promptText },
+        ],
+      })
+      res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': k.apiKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model, system, messages: msgs, max_tokens: 900 }),
+        signal: AbortSignal.timeout(25000),
+      }).catch(() => null)
+      if (res?.ok) {
+        const j = await res.json().catch(() => ({}))
+        const reply = (j?.content || []).filter((b) => b?.type === 'text').map((b) => b.text).join('').trim()
+        if (reply) return { reply }
+      }
+    } else if (provider === 'google') {
+      const contents = history.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      }))
+      contents.push({
+        role: 'user',
+        parts: [{ inline_data: { mime_type: photo.mime, data: photo.b64 } }, { text: promptText }],
+      })
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k.apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: system }] },
+            contents,
+            generationConfig: { maxOutputTokens: 900 },
+          }),
+          signal: AbortSignal.timeout(25000),
+        },
+      ).catch(() => null)
+      if (res?.ok) {
+        const j = await res.json().catch(() => ({}))
+        const reply = (j?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('').trim()
+        if (reply) return { reply }
+      }
+    } else {
+      const baseUrl = typeof h?.validateSafeLlmBaseUrl === 'function'
+        ? h.validateSafeLlmBaseUrl(k.baseUrl, provider)
+        : (k.baseUrl || 'https://apisrouter.dev/v1')
+      const messages = [
+        { role: 'system', content: system },
+        ...history,
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: promptText },
+            { type: 'image_url', image_url: { url: photo.dataUrl } },
+          ],
+        },
+      ]
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${k.apiKey}` },
+        body: JSON.stringify({ model, messages, max_tokens: 900 }),
+        signal: AbortSignal.timeout(25000),
+      }).catch(() => null)
+      if (res?.ok) {
+        const j = await res.json().catch(() => ({}))
+        const c = j?.choices?.[0]?.message?.content
+        const reply = (Array.isArray(c) ? c.map((p) => p?.text || '').join('') : String(c || '')).trim()
+        if (reply) return { reply }
+      }
+    }
+    if (res && ![401, 402, 403, 429].includes(res.status)) break
+  }
+
+  return { error: '⚠️ I could not analyze that photo with your AI model. Check that a vision-capable model and API key are configured in OpenAgents settings.' }
+}
+
 async function loadMemories(env, userId) {
   try {
     const r = await env.DB.prepare(
@@ -413,6 +586,38 @@ async function processTelegramUpdate(env, h, userId, token, update) {
     await tgSend(token, chatId, access.newlyLinked
       ? '✅ Linked! This chat is now connected to your OpenAgents account. Send a message to chat, /task <text> to add a task, /remember <text> to save a memory. Scheduled job results and daily briefings will arrive here.'
       : '✅ This chat is already linked to your OpenAgents account.')
+    return
+  }
+
+  // Photo messages (vision)
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const largest = msg.photo[msg.photo.length - 1]
+    if (!largest?.file_id) {
+      await tgSend(token, chatId, '📷 Could not read that photo.')
+      return
+    }
+    const photo = await downloadTelegramPhoto(token, largest.file_id)
+    if (photo.error) {
+      await tgSend(token, chatId, `📷 ${photo.error}`)
+      return
+    }
+    const caption = (String(msg.caption || '').trim() || 'Describe this image and note any action items.').slice(0, 4000)
+    const convId = await getOrCreateTelegramConversation(env, h, userId)
+    const histRes = await env.DB.prepare(
+      "SELECT role, content FROM messages WHERE conversationId = ? AND role IN ('user', 'assistant') ORDER BY createdAt DESC LIMIT ?",
+    ).bind(convId, TG_HISTORY).all().catch(() => ({ results: [] }))
+    const history = (histRes.results || []).reverse().map((r) => ({ role: r.role, content: String(r.content || '').slice(0, 4000) }))
+    await insertMessage(env, h, convId, 'user', `[Photo] ${caption}`, { channel: 'telegram', chatId: String(chatId), hasPhoto: true })
+
+    const memories = await loadMemories(env, userId)
+    const system = [
+      'You are OpenAgents, the user\'s personal AI assistant, replying over Telegram. The user sent a photo. Be concise and use plain text (no markdown tables).',
+      memories ? `Known facts about the user (may be outdated):\n${memories}` : '',
+    ].filter(Boolean).join('\n\n')
+    const vision = await callUserVisionLlm(env, h, userId, system, history, caption, photo)
+    const answer = vision.reply || vision.error || '⚠️ Could not analyze the image.'
+    if (vision.reply) await insertMessage(env, h, convId, 'assistant', vision.reply, { channel: 'telegram', vision: true })
+    await tgSend(token, chatId, answer)
     return
   }
 

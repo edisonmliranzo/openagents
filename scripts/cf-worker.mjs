@@ -10,6 +10,9 @@ import { handleWorkspaceRoutes } from './worker-workspace.mjs'
 import { handleIntegrationRoutes } from './worker-integrations.mjs'
 import { runScheduled, handleTelegramWebhook } from './worker-automation.mjs'
 import { handleVisionRoutes } from './worker-vision.mjs'
+import { handlePublicArtifactRoutes } from './worker-artifacts-pub.mjs'
+import { handleReferralRoutes } from './worker-referrals.mjs'
+import { handlePersonalApiRoutes, handleOpenAICompatProxy } from './worker-personal-api.mjs'
 
 // Upstream proxying is disabled unless env.UPSTREAM_API_URL (or legacy env.API_TUNNEL_URL) is set.
 
@@ -1292,6 +1295,20 @@ export default {
     const url = new URL(request.url)
     const origin = resolveSafeOrigin(request.headers.get('origin'), url.origin)
 
+    if (url.pathname.startsWith('/s/')) {
+      const pubArt = await handlePublicArtifactRoutes({
+        request,
+        env,
+        url,
+        path: url.pathname.replace(/\/$/, ''),
+        method: request.method.toUpperCase(),
+        origin,
+        user: null,
+        h: mediaHelpers(),
+      })
+      if (pubArt) return pubArt
+    }
+
     if (request.method === 'OPTIONS' && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/'))) {
       return new Response(null, { status: 204, headers: securityAndCorsHeaders(origin) })
     }
@@ -1345,6 +1362,9 @@ export default {
 
         const tgWebhook = await handleTelegramWebhook({ request, env, url, path, method, origin, h: mediaHelpers(), ctx })
         if (tgWebhook) return tgWebhook
+
+        const oaiProxy = await handleOpenAICompatProxy({ request, env, url, path, method, origin, h: mediaHelpers() })
+        if (oaiProxy) return oaiProxy
 
         // 1a. Twilio voice webhooks (public, authenticated by X-Twilio-Signature)
         const twilioMatch = path.match(/^\/api\/v1\/phone\/twilio\/([^/]+)\/(voice|gather|status)$/)
@@ -1896,12 +1916,18 @@ export default {
         if (memoryRes) return memoryRes
         const prodRes = await handleProductivityRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (prodRes) return prodRes
+        const pubArtRes = await handlePublicArtifactRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
+        if (pubArtRes) return pubArtRes
         const wsRes = await handleWorkspaceRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (wsRes) return wsRes
         const intgRes = await handleIntegrationRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (intgRes) return intgRes
         const visionRes = await handleVisionRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (visionRes) return visionRes
+        const refRes = await handleReferralRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
+        if (refRes) return refRes
+        const papiRes = await handlePersonalApiRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
+        if (papiRes) return papiRes
 
         if ((path === '/api/v1/auth/me' || path === '/api/v1/users/me') && method === 'GET') {
           return jsonResponse(user, 200, origin)

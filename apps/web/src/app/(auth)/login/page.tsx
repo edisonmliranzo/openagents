@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { useAuthStore } from '@/stores/auth'
+import { sdk, useAuthStore } from '@/stores/auth'
 import {
   consumePendingGoogleRedirectIdToken,
   firebaseAuthErrorMessage,
@@ -39,6 +39,17 @@ export default function LoginPage() {
   const [googleLoading, setGoogleLoading] = useState(false)
   const googleEnabled = isFirebaseAuthConfigured()
 
+  async function claimPendingReferral() {
+    try {
+      const code = window.localStorage.getItem('openagents.ref')?.trim()
+      if (!code) return
+      window.localStorage.removeItem('openagents.ref')
+      await sdk.client.post('/api/v1/referrals/claim', { code }).catch(() => null)
+    } catch {
+      // ignore
+    }
+  }
+
   function navigateAfterAuth() {
     if (typeof window === 'undefined') {
       router.push('/chat')
@@ -46,7 +57,9 @@ export default function LoginPage() {
     }
     const nextPath = new URLSearchParams(window.location.search).get('next')
     const target = nextPath && nextPath.startsWith('/') ? nextPath : '/chat'
-    window.location.assign(target)
+    void claimPendingReferral().finally(() => {
+      window.location.assign(target)
+    })
   }
 
   useEffect(() => {
@@ -58,6 +71,14 @@ export default function LoginPage() {
     const prefillEmail = params.get('email')
     if (prefillEmail) {
       setEmail(prefillEmail)
+    }
+    const refCode = params.get('ref')?.trim()
+    if (refCode && /^[a-zA-Z0-9_-]{4,32}$/.test(refCode)) {
+      try {
+        window.localStorage.setItem('openagents.ref', refCode)
+      } catch {
+        // ignore
+      }
     }
 
     if (googleEnabled) {

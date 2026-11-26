@@ -25,10 +25,14 @@ async function ensureShareSchema(env) {
        greeting TEXT,
        dailyCap INTEGER NOT NULL DEFAULT ${DEFAULT_DAILY_CAP},
        allowVoice INTEGER NOT NULL DEFAULT 0,
+       bookingUrl TEXT,
        createdAt TEXT NOT NULL,
        updatedAt TEXT NOT NULL
      )`,
   ).run()
+  try {
+    await env.DB.prepare('ALTER TABLE avatar_shares ADD COLUMN bookingUrl TEXT').run()
+  } catch {}
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS avatar_share_usage (
        slug TEXT NOT NULL,
@@ -67,14 +71,26 @@ function bytesToBase64(bytes) {
   return btoa(binary)
 }
 
+function isValidBookingUrl(raw) {
+  if (!raw) return true
+  if (raw.length > 300) return false
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'https:' && Boolean(u.hostname)
+  } catch {
+    return false
+  }
+}
+
 function shareDto(row, host) {
-  if (!row) return { enabled: false, slug: '', greeting: '', dailyCap: DEFAULT_DAILY_CAP, allowVoice: false, url: null }
+  if (!row) return { enabled: false, slug: '', greeting: '', dailyCap: DEFAULT_DAILY_CAP, allowVoice: false, bookingUrl: '', url: null }
   return {
     enabled: Boolean(row.enabled),
     slug: row.slug,
     greeting: row.greeting || '',
     dailyCap: Number(row.dailyCap) || DEFAULT_DAILY_CAP,
     allowVoice: Boolean(row.allowVoice),
+    bookingUrl: row.bookingUrl || '',
     url: `https://${host}/p/${row.slug}`,
   }
 }
@@ -376,6 +392,7 @@ export async function handleShareRoutes(ctx) {
         greeting: row.greeting || `Hi, I'm ${row.name}. Ask me anything!`,
         media: urls,
         allowVoice: Boolean(row.allowVoice),
+        bookingUrl: row.bookingUrl || null,
       })
     }
 
@@ -500,12 +517,16 @@ export async function handleShareRoutes(ctx) {
         ? Math.min(MAX_DAILY_CAP, Math.max(1, Math.floor(Number(body.dailyCap) || DEFAULT_DAILY_CAP)))
         : Number(existing?.dailyCap) || DEFAULT_DAILY_CAP
     const allowVoice = body.allowVoice !== undefined ? Boolean(body.allowVoice) : Boolean(existing?.allowVoice)
+    const bookingUrl = body.bookingUrl !== undefined ? String(body.bookingUrl || '').trim() : existing?.bookingUrl || ''
+    if (bookingUrl && !isValidBookingUrl(bookingUrl)) {
+      return json({ statusCode: 400, message: 'Booking link must be a valid https:// URL (max 300 characters).' }, 400)
+    }
     const now = new Date().toISOString()
     await env.DB.prepare(
-      `INSERT OR REPLACE INTO avatar_shares (avatarId, userId, slug, enabled, greeting, dailyCap, allowVoice, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO avatar_shares (avatarId, userId, slug, enabled, greeting, dailyCap, allowVoice, bookingUrl, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(avatarId, user.id, slug, enabled ? 1 : 0, greeting, dailyCap, allowVoice ? 1 : 0, existing?.createdAt || now, now)
+      .bind(avatarId, user.id, slug, enabled ? 1 : 0, greeting, dailyCap, allowVoice ? 1 : 0, bookingUrl || null, existing?.createdAt || now, now)
       .run()
     // Receptionist settings (knowledge, lead capture, notifications)
     const webhookUrl = body.webhookUrl !== undefined ? String(body.webhookUrl || '').trim().slice(0, 500) : rc.webhookUrl || ''

@@ -8,7 +8,7 @@ import { sdk } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { openArtifact } from '@/stores/canvas'
 import type { DataLineageRecord, Message, MessageArtifact, MessageMeta } from '@openagents/shared'
-import { Brain, ChevronDown, ChevronRight, Columns, Copy, FileText, Film, ImageIcon, Link2, Music4, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Wrench, X } from 'lucide-react'
+import { Brain, Check, ChevronDown, ChevronRight, Columns, Copy, ExternalLink, FileText, Film, Globe, ImageIcon, Link2, Music4, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Wrench, X } from 'lucide-react'
 import { BranchButton } from '@/components/branch-button'
 import { GenerativeUIWidget } from './GenerativeUIWidget'
 import { MessageFeedbackRow } from './MessageFeedbackRow'
@@ -299,6 +299,29 @@ function extractCodeBlocks(text: string): CodeBlock[] {
   return blocks
 }
 
+function isHtmlSnippet(lang: string | undefined, content: string): boolean {
+  const normalizedLang = (lang ?? '').trim().toLowerCase()
+  if (normalizedLang === 'html' || normalizedLang === 'html-live') return true
+  return /<!doctype\s+html/i.test(content) || /<html[\s>]/i.test(content)
+}
+
+function extractHtmlTitle(html: string, fallback: string): string {
+  const match = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
+  const raw = match?.[1]?.replace(/\s+/g, ' ').trim()
+  return raw ? raw.slice(0, 120) : fallback
+}
+
+function extractPublishableHtml(text: string): string | null {
+  const blocks = extractCodeBlocks(text)
+  const htmlBlock = blocks.find((b) => isHtmlSnippet(b.language, b.content))
+  if (htmlBlock?.content.trim()) return htmlBlock.content
+  if (/<!doctype\s+html/i.test(text) || /<html[\s>]/i.test(text)) {
+    const startIdx = text.search(/<!doctype\s+html|<html[\s>]/i)
+    if (startIdx >= 0) return text.slice(startIdx).trim()
+  }
+  return null
+}
+
 async function copyToClipboard(text: string) {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text)
@@ -364,11 +387,45 @@ export function MessageBubble({
   }, [artifacts, message.content])
   const [copiedCodeIndex, setCopiedCodeIndex] = useState<number | null>(null)
   const [copiedAll, setCopiedAll] = useState(false)
+  const [publishingKey, setPublishingKey] = useState<string | null>(null)
+  const [publishedArtifacts, setPublishedArtifacts] = useState<Record<string, { url: string; copied: boolean }>>({})
+  const [publishError, setPublishError] = useState<string | null>(null)
   const [lineage, setLineage] = useState<DataLineageRecord | null>(null)
   const [lineageOpen, setLineageOpen] = useState(false)
   const [lineageLoading, setLineageLoading] = useState(false)
   const [lineageError, setLineageError] = useState('')
   const canShowLineage = message.role === 'agent' && message.status !== 'streaming'
+  const primaryPublishableHtml = useMemo(
+    () => (message.role === 'agent' ? extractPublishableHtml(visible) : null),
+    [message.role, visible],
+  )
+
+  const handlePublishHtml = useCallback(async (key: string, html: string) => {
+    if (!html.trim() || publishingKey) return
+    setPublishingKey(key)
+    setPublishError(null)
+    try {
+      const title = extractHtmlTitle(html, `OpenAgents Artifact (${formatClock(message.createdAt)})`)
+      const res = await sdk.client.post<{ slug: string; url: string; title: string }>(
+        '/api/v1/artifacts/publish',
+        { title, html },
+      )
+      if (res?.url) {
+        let copied = false
+        try {
+          await copyToClipboard(res.url)
+          copied = true
+        } catch {
+          copied = false
+        }
+        setPublishedArtifacts((prev) => ({ ...prev, [key]: { url: res.url, copied } }))
+      }
+    } catch (err: any) {
+      setPublishError(err?.message ?? 'Failed to publish artifact.')
+    } finally {
+      setPublishingKey(null)
+    }
+  }, [message.createdAt, publishingKey])
 
   const tokenInfo = useMemo(() => {
     if (!message.metadata) return null
@@ -592,19 +649,49 @@ export function MessageBubble({
                       const currentIdx = codeIdx
                       const lang = (className ?? '').replace('language-', '') || 'code'
                       const content = String(children).replace(/\n$/, '')
+                      const blockPublishKey = `block-${currentIdx}`
+                      const isHtmlBlock = message.role === 'agent' && isHtmlSnippet(lang, content)
+                      const publishedBlock = publishedArtifacts[blockPublishKey]
                       return (
                         <div className="my-2 overflow-hidden rounded-xl border border-[#e4e7ec] dark:border-[#2d3347]">
-                          <div className="flex items-center justify-between bg-[#f9fafb] px-3 py-1.5 dark:bg-[#1a1f2e]">
+                          <div className="flex items-center justify-between gap-2 bg-[#f9fafb] px-3 py-1.5 dark:bg-[#1a1f2e]">
                             <span className="font-mono text-[10px] uppercase tracking-wide text-[#98a2b3]">
                               {lang}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyBlock(currentIdx, content)}
-                              className="rounded-full border border-[#e4e7ec] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#667085] transition hover:bg-[#f2f4f7] dark:border-[#2d3347] dark:bg-[#1e2433] dark:text-[#98a2b3]"
-                            >
-                              {copiedCodeIndex === currentIdx ? 'Copied' : 'Copy'}
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              {isHtmlBlock && (
+                                publishedBlock ? (
+                                  <a
+                                    href={publishedBlock.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={publishedBlock.url}
+                                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                                  >
+                                    <Check size={10} />
+                                    {publishedBlock.copied ? 'Live (URL copied)' : 'Open live'}
+                                    <ExternalLink size={9} />
+                                  </a>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={publishingKey !== null}
+                                    onClick={() => void handlePublishHtml(blockPublishKey, content)}
+                                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+                                  >
+                                    <Globe size={10} />
+                                    {publishingKey === blockPublishKey ? 'Publishing…' : 'Publish live'}
+                                  </button>
+                                )
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyBlock(currentIdx, content)}
+                                className="rounded-full border border-[#e4e7ec] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#667085] transition hover:bg-[#f2f4f7] dark:border-[#2d3347] dark:bg-[#1e2433] dark:text-[#98a2b3]"
+                              >
+                                {copiedCodeIndex === currentIdx ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
                           </div>
                           {lang === 'react-live' ? (
                             <GenerativeUIWidget componentId={`${message.id}-${currentIdx}`} code={content} language="react" />
@@ -810,6 +897,35 @@ export function MessageBubble({
               <Copy size={11} />
               {copiedAll ? 'Copied' : codeBlocks.length > 1 ? 'Copy all code' : 'Copy code'}
             </button>
+          )}
+          {primaryPublishableHtml && (
+            publishedArtifacts['msg'] ? (
+              <a
+                href={publishedArtifacts['msg'].url}
+                target="_blank"
+                rel="noreferrer"
+                title={publishedArtifacts['msg'].url}
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+              >
+                <Check size={11} />
+                {publishedArtifacts['msg'].copied ? 'Published (copied)' : 'Open live'}
+                <ExternalLink size={10} />
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={publishingKey !== null}
+                onClick={() => void handlePublishHtml('msg', primaryPublishableHtml)}
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                title="Publish this HTML artifact to a live public link"
+              >
+                <Globe size={11} />
+                {publishingKey === 'msg' ? 'Publishing…' : 'Publish live'}
+              </button>
+            )
+          )}
+          {publishError && (
+            <span className="text-[11px] text-red-500">{publishError}</span>
           )}
           {conversationId && messageIndex !== undefined && (
             <BranchButton

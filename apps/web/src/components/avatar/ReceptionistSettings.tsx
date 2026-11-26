@@ -15,6 +15,7 @@ export interface ReceptionistFields {
   captureLeads: boolean
   leadInstruction: string
   webhookUrl: string
+  bookingUrl: string
 }
 
 interface Lead {
@@ -128,6 +129,19 @@ export function ReceptionistSettings({
           </>
         )}
       </div>
+
+      <label className="block space-y-1">
+        <span className="font-medium text-slate-700">Booking link (Calendly / Cal.com)</span>
+        <input
+          type="url"
+          value={value.bookingUrl}
+          onChange={(e) => onChange({ bookingUrl: e.target.value })}
+          maxLength={300}
+          placeholder="https://cal.com/your-name/intro"
+          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 outline-none"
+        />
+        <p className="text-slate-400">Optional https:// link shown as a &ldquo;Book a Call&rdquo; button on your public avatar &amp; widget.</p>
+      </label>
 
       {enabled && slug && (
         <div>

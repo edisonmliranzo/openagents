@@ -18,6 +18,11 @@ import {
   Loader2,
   Mic,
   ExternalLink,
+  Copy,
+  Check,
+  Terminal,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import type { LlmApiKey, UserDomain, UserDomainProvider, UserDomainStatus } from '@openagents/shared'
 import { LLM_MODEL_OPTIONS, LLM_PROVIDER_CAPABILITIES } from '@openagents/shared'
@@ -427,6 +432,14 @@ export default function ConfigPage() {
   const [updatingDomainId, setUpdatingDomainId] = useState<string | null>(null)
   const [deletingDomainId, setDeletingDomainId] = useState<string | null>(null)
 
+  const [personalKeys, setPersonalKeys] = useState<Array<{ id: string; label: string; keyPrefix: string; lastUsedAt: string | null; createdAt: string }>>([])
+  const [newPersonalKeyLabel, setNewPersonalKeyLabel] = useState('')
+  const [isCreatingPersonalKey, setIsCreatingPersonalKey] = useState(false)
+  const [revokingPersonalKeyId, setRevokingPersonalKeyId] = useState<string | null>(null)
+  const [createdPersonalKey, setCreatedPersonalKey] = useState<{ label: string; apiKey: string } | null>(null)
+  const [copiedPersonalField, setCopiedPersonalField] = useState<'url' | 'key' | 'curl' | null>(null)
+  const [showPersonalExample, setShowPersonalExample] = useState(false)
+
   const [isLoading, setIsLoading] = useState(false)
   const [isSavingActive, setIsSavingActive] = useState(false)
   const [savedActiveLabel, setSavedActiveLabel] = useState('')
@@ -595,6 +608,61 @@ export default function ConfigPage() {
   }, [loadOllamaModels, loadLiveModels])
 
   useEffect(() => { void load() }, [load])
+
+  const loadPersonalKeys = useCallback(async () => {
+    try {
+      const list = await sdk.client.get<Array<{ id: string; label: string; keyPrefix: string; lastUsedAt: string | null; createdAt: string }>>('/api/v1/personal-keys')
+      setPersonalKeys(Array.isArray(list) ? list : [])
+    } catch {
+      // Ignore if endpoint is not yet active
+    }
+  }, [])
+
+  useEffect(() => { void loadPersonalKeys() }, [loadPersonalKeys])
+
+  async function handleCreatePersonalKey() {
+    setIsCreatingPersonalKey(true)
+    setError('')
+    try {
+      const label = newPersonalKeyLabel.trim() || 'Personal Key'
+      const created = await sdk.client.post<{ id: string; label: string; keyPrefix: string; apiKey: string; createdAt: string }>(
+        '/api/v1/personal-keys',
+        { label },
+      )
+      setCreatedPersonalKey({ label: created.label, apiKey: created.apiKey })
+      setNewPersonalKeyLabel('')
+      await loadPersonalKeys()
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to create personal API key'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      setError(msg)
+    } finally {
+      setIsCreatingPersonalKey(false)
+    }
+  }
+
+  async function handleRevokePersonalKey(id: string) {
+    setRevokingPersonalKeyId(id)
+    setError('')
+    try {
+      await sdk.client.delete(`/api/v1/personal-keys/${encodeURIComponent(id)}`)
+      setPersonalKeys((prev) => prev.filter((k) => k.id !== id))
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to revoke personal API key'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      setError(msg)
+    } finally {
+      setRevokingPersonalKeyId(null)
+    }
+  }
+
+  function copyPersonalText(field: 'url' | 'key' | 'curl', value: string) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(value)
+      setCopiedPersonalField(field)
+      setTimeout(() => setCopiedPersonalField((prev) => (prev === field ? null : prev)), 2000)
+    }
+  }
 
   // Keep selected model aligned with the available options for cloud providers.
   // For Ollama, preserve saved model values even if model discovery is temporarily unavailable.
@@ -1714,6 +1782,167 @@ export default function ConfigPage() {
               </div>
             )
           })}
+        </div>
+      </section>
+
+      {/* Personal OpenAI-Compatible API Key */}
+      <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-white to-violet-50/60 p-5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-semibold text-slate-900">Personal OpenAI-Compatible API Key</h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Plug OpenAgents Memory + your configured AI models directly into Cursor, VS Code, Raycast, or Siri Shortcuts.
+            </p>
+          </div>
+          <span className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700">
+            {personalKeys.length} / 10 keys
+          </span>
+        </div>
+
+        {/* Endpoint URL */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <div className="min-w-0">
+            <span className="block text-[11px] font-medium text-slate-500">Base URL (OpenAI-compatible)</span>
+            <code className="font-mono text-xs font-semibold text-slate-800">https://openagents.us/v1</code>
+          </div>
+          <button
+            type="button"
+            onClick={() => copyPersonalText('url', 'https://openagents.us/v1')}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            {copiedPersonalField === 'url' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedPersonalField === 'url' ? 'Copied' : 'Copy URL'}
+          </button>
+        </div>
+
+        {/* Generate Key Form */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={newPersonalKeyLabel}
+            onChange={(e) => setNewPersonalKeyLabel(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !isCreatingPersonalKey) void handleCreatePersonalKey() }}
+            placeholder="Key label (e.g. Cursor, VS Code, Siri Shortcuts)"
+            maxLength={80}
+            className="h-9 min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-100"
+          />
+          <button
+            type="button"
+            onClick={() => void handleCreatePersonalKey()}
+            disabled={isCreatingPersonalKey || personalKeys.length >= 10}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isCreatingPersonalKey ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            {isCreatingPersonalKey ? 'Generating...' : 'Generate Key'}
+          </button>
+        </div>
+
+        {/* One-time created key banner */}
+        {createdPersonalKey && (
+          <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-emerald-900">
+                Key created ({createdPersonalKey.label}) — copy it now, it will not be shown again:
+              </p>
+              <button
+                type="button"
+                onClick={() => setCreatedPersonalKey(null)}
+                className="text-[11px] font-medium text-emerald-700 hover:underline"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <code className="flex-1 break-all rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900">
+                {createdPersonalKey.apiKey}
+              </code>
+              <button
+                type="button"
+                onClick={() => copyPersonalText('key', createdPersonalKey.apiKey)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                {copiedPersonalField === 'key' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedPersonalField === 'key' ? 'Copied' : 'Copy Key'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Existing Keys List */}
+        {personalKeys.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {personalKeys.map((pk) => (
+              <div
+                key={pk.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-800">{pk.label}</span>
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600">
+                      {pk.keyPrefix}
+                    </code>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Created {new Date(pk.createdAt).toLocaleDateString()}
+                    {pk.lastUsedAt ? ` · Last used ${new Date(pk.lastUsedAt).toLocaleString()}` : ' · Never used'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleRevokePersonalKey(pk.id)}
+                  disabled={revokingPersonalKeyId === pk.id}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {revokingPersonalKeyId === pk.id ? 'Revoking...' : 'Revoke'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Collapsible curl / Cursor Example */}
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={() => setShowPersonalExample((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700 hover:text-indigo-900"
+          >
+            {showPersonalExample ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            <Terminal className="h-3.5 w-3.5" />
+            {showPersonalExample ? 'Hide curl / Cursor example' : 'Show curl / Cursor setup example'}
+          </button>
+          {showPersonalExample && (
+            <div className="mt-2 space-y-2 rounded-xl border border-slate-200 bg-slate-950 p-3 text-[11px] text-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-indigo-300">Cursor / VS Code / Raycast</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyPersonalText(
+                      'curl',
+                      `curl https://openagents.us/v1/chat/completions \\\n  -H "Authorization: Bearer ${createdPersonalKey?.apiKey || 'oa_YOUR_KEY'}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"openagents-auto","messages":[{"role":"user","content":"What do you know about my current projects?"}]}'`,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  {copiedPersonalField === 'curl' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                  {copiedPersonalField === 'curl' ? 'Copied' : 'Copy curl'}
+                </button>
+              </div>
+              <p className="text-slate-300">
+                Set <strong>Override OpenAI Base URL</strong> to <code className="text-emerald-300">https://openagents.us/v1</code>, paste your <code className="text-emerald-300">oa_...</code> key as the API Key, and use model <code className="text-emerald-300">openagents-auto</code>.
+              </p>
+              <pre className="overflow-x-auto whitespace-pre-wrap font-mono leading-relaxed text-slate-200">{`curl https://openagents.us/v1/chat/completions \\
+  -H "Authorization: Bearer ${createdPersonalKey?.apiKey || 'oa_YOUR_KEY'}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"openagents-auto","messages":[{"role":"user","content":"What do you know about my current projects?"}]}'`}</pre>
+            </div>
+          )}
         </div>
       </section>
 

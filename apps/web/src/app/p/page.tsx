@@ -1,7 +1,7 @@
 'use client'
 
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { Send, Sparkles, Volume2, VolumeX } from 'lucide-react'
+import { Calendar, Send, Sparkles, Volume2, VolumeX } from 'lucide-react'
 import {
   RealisticAvatar,
   type AvatarCallState,
@@ -15,6 +15,7 @@ interface PublicAvatarInfo {
   greeting: string
   media: RealisticAvatarRecord['media']
   allowVoice: boolean
+  bookingUrl?: string | null
 }
 
 interface ChatTurn {
@@ -134,6 +135,8 @@ function PublicAvatarInner() {
     )
   }
 
+  const safeBookingUrl = info?.bookingUrl && /^https:\/\//i.test(info.bookingUrl) ? info.bookingUrl : null
+
   if (embed) {
     return (
       <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
@@ -145,6 +148,17 @@ function PublicAvatarInner() {
             <div className="truncate text-sm font-semibold">{info?.name || 'Loading…'}</div>
             <div className="text-[11px] text-slate-400">{sending ? 'Typing…' : 'Online'}</div>
           </div>
+          {safeBookingUrl && (
+            <a
+              href={safeBookingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+            >
+              <Calendar className="h-3 w-3" />
+              Book a Call
+            </a>
+          )}
           {info?.allowVoice && (
             <button type="button" aria-label="Toggle voice" onClick={() => setVoiceOn((v) => !v)} className="rounded-full bg-slate-800 p-1.5 hover:bg-slate-700">
               {voiceOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
@@ -184,11 +198,24 @@ function PublicAvatarInner() {
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-3 sm:px-4">
         <a href="/" className="shrink-0 text-sm font-semibold tracking-tight">OpenAgents</a>
-        <a href="/register" className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500 sm:px-3.5 sm:text-xs">
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden sm:inline">Create your own on OpenAgents</span>
-          <span className="sm:hidden">Create yours</span>
-        </a>
+        <div className="flex items-center gap-2">
+          {safeBookingUrl && (
+            <a
+              href={safeBookingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500 sm:px-3.5 sm:text-xs"
+            >
+              <Calendar className="h-3.5 w-3.5 shrink-0" />
+              Book a Call
+            </a>
+          )}
+          <a href="/register" className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-500 sm:px-3.5 sm:text-xs">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Create your own on OpenAgents</span>
+            <span className="sm:hidden">Create yours</span>
+          </a>
+        </div>
       </header>
 
       <main className="mx-auto grid max-w-5xl gap-6 p-4 md:grid-cols-[360px_1fr] md:p-8">

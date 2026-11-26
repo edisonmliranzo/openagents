@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react'
 import { sdk } from '@/stores/auth'
+import { useUIStore } from '@/stores/ui'
 import { sendVisionTurn, useVisionShare } from '@/components/avatar/useVisionShare'
 import { SpeechQueue, speak, stopSpeaking, takeSentences } from '@/lib/voice'
 import {
@@ -85,6 +86,49 @@ function formatCallDuration(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+const ACTION_ITEM_REGEX = /\b(remind me|todo|to-do|task|follow up|follow-up|i need to|schedule|send|call)\b/i
+
+function buildConciseCallSummary(avatarName: string, durationSec: number, turns: PhoneTurn[]): string {
+  const durationLabel = formatCallDuration(Math.max(0, durationSec))
+  const header = `Voice call with ${avatarName} (${durationLabel} · ${turns.length} turns)`
+  const keyPoints = turns
+    .filter((t) => t.text.trim().length > 0)
+    .slice(-6)
+    .map((t) => {
+      const speaker = t.role === 'agent' ? avatarName : 'You'
+      const normalized = t.text.replace(/\s+/g, ' ').trim()
+      const clipped = normalized.length > 140 ? `${normalized.slice(0, 137)}…` : normalized
+      return `- ${speaker}: ${clipped}`
+    })
+  return [header, ...keyPoints].join('\n')
+}
+
+function extractActionItems(turns: PhoneTurn[], maxItems = 3): string[] {
+  const seen = new Set<string>()
+  const items: string[] = []
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i]
+    // Skip the initial automated greeting if it's the very first agent turn
+    if (i === 0 && turn.role === 'agent' && /we're connected on a live voice call/i.test(turn.text)) {
+      continue
+    }
+    const segments = turn.text
+      .split(/[\r\n.!?]+/)
+      .map((s) => s.replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((s) => s.length >= 8)
+    for (const seg of segments) {
+      if (!ACTION_ITEM_REGEX.test(seg)) continue
+      const title = seg.length > 120 ? `${seg.slice(0, 117)}…` : seg
+      const key = title.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push(title)
+      if (items.length >= maxItems) return items
+    }
+  }
+  return items
+}
+
 function cleanError(e: any, fallback: string): string {
   const raw = String(e?.message ?? '').trim()
   if (!raw || raw.startsWith('<') || /<html|<!doctype/i.test(raw)) return fallback
@@ -116,6 +160,7 @@ const CALL_STARTERS = [
 ]
 
 export default function PhoneAgentPage() {
+  const addToast = useUIStore((s) => s.addToast)
   const { avatars: customAvatars, active: activeCustomAvatar, refresh: refreshAvatars } = useAvatars()
   // ── Live Avatar Voice Call state ──
   const [personaId, setPersonaId] = useState<AvatarPersonaId>('nova')
@@ -137,7 +182,11 @@ export default function PhoneAgentPage() {
   const speechQueueRef = useRef<SpeechQueue | null>(null)
   const [handsFree, setHandsFree] = useState(false)
   const [callLang, setCallLang] = useState<string>('en-US')
-  const [callSummary, setCallSummary] = useState<{ status: 'loading' | 'ready' | 'saved' | 'error'; text: string } | null>(null)
+  const [callSummary, setCallSummary] = useState<{
+    status: 'loading' | 'ready' | 'saved' | 'error'
+    text: string
+    tasksCreated?: number
+  } | null>(null)
   const [briefingTime, setBriefingTime] = useState('08:00')
   const [briefingMsg, setBriefingMsg] = useState<string | null>(null)
 
@@ -581,55 +630,60 @@ export default function PhoneAgentPage() {
     }
   }
 
-  async function summarizeCall(turns: PhoneTurn[], convId: string | null) {
-    const exchanges = turns.filter((t) => t.role === 'caller').length
-    if (exchanges < 2) return
-    setCallSummary({ status: 'loading', text: '' })
-    const transcript = turns
-      .map((t) => `${t.role === 'agent' ? displayAvatarName : 'Caller'}: ${t.text}`)
-      .join('\n')
-      .slice(-6000)
+  async function summarizeCall(turns: PhoneTurn[], convId: string | null, durationSec: number) {
+    const callerCount = turns.filter((t) => t.role === 'caller').length
+    const agentCount = turns.filter((t) => t.role === 'agent').length
+    if (turns.length < 2 || callerCount < 1 || agentCount < 1) return
+
+    const summaryText = buildConciseCallSummary(displayAvatarName, durationSec, turns)
+    setCallSummary({ status: 'loading', text: summaryText })
+
+    const actionItems = extractActionItems(turns, 3)
+
+    // Best-effort, non-blocking: create up to 3 extracted tasks + save call summary to memory
+    const taskResults = await Promise.allSettled(
+      actionItems.map((title) =>
+        sdk.client.post('/api/v1/tasks', {
+          title,
+          goal: title,
+          description: 'Created from voice call',
+        }),
+      ),
+    )
+    const tasksCreated = taskResults.filter((r) => r.status === 'fulfilled').length
+
+    let memorySaved = false
     try {
-      let id = convId
-      if (!id) id = (await sdk.conversations.create(`Voice Call summary`)).id
-      let text = ''
-      await sdk.conversations.sendMessage(
-        id,
-        `The voice call just ended. Summarize it in exactly 3 short bullet points (start each with "- "), covering decisions and next steps. Do not use tools.\n\nTranscript:\n${transcript}`,
-        (chunk) => {
-          try {
-            const data = JSON.parse(chunk)
-            if (data.event === 'delta' && typeof data.data?.content === 'string') {
-              const piece = data.data.content
-              text = piece.startsWith(text) ? piece : text + piece
-            } else if (data.event === 'delta_reset') {
-              text = ''
-            }
-          } catch {
-            /* ignore */
-          }
-        },
-      )
-      if (!text.trim()) {
-        const msgs = await sdk.conversations.messages(id)
-        text = [...msgs].reverse().find((m) => m.role === 'agent')?.content ?? ''
-      }
-      text = text.trim()
-      if (!text) throw new Error('empty summary')
-      setCallSummary({ status: 'ready', text })
+      await sdk.client.post('/api/v1/memory', {
+        type: 'summary',
+        content: summaryText,
+        summary: summaryText,
+        tags: ['voice-call', 'call-summary'],
+      })
+      memorySaved = true
+    } catch {
       try {
         await sdk.memory.writeEvent({
           kind: 'conversation',
-          summary: `Voice call with ${displayAvatarName} (${new Date().toLocaleString()}):\n${text}`,
-          sourceRef: id ? `conversation:${id}` : undefined,
+          summary: summaryText,
+          sourceRef: convId ? `conversation:${convId}` : undefined,
           tags: ['voice-call', 'call-summary'],
         })
-        setCallSummary({ status: 'saved', text })
+        memorySaved = true
       } catch {
-        /* summary still shown even if memory save fails */
+        /* keep non-blocking if memory endpoint fails */
       }
-    } catch {
-      setCallSummary({ status: 'error', text: 'Could not generate a call summary.' })
+    }
+
+    if (memorySaved || tasksCreated > 0) {
+      setCallSummary({ status: 'saved', text: summaryText, tasksCreated })
+      const toastMessage =
+        tasksCreated > 0
+          ? `Call summary saved (${tasksCreated} ${tasksCreated === 1 ? 'task' : 'tasks'} created)`
+          : 'Call summary saved'
+      addToast('success', toastMessage)
+    } else {
+      setCallSummary({ status: 'ready', text: summaryText, tasksCreated: 0 })
     }
   }
 
@@ -643,6 +697,8 @@ export default function PhoneAgentPage() {
   }
 
   function handleEndLiveCall() {
+    const durationSnapshot = callSeconds
+    const turnsSnapshot = liveTurnsRef.current
     vision.stop()
     speechQueueRef.current?.stop()
     speechQueueRef.current = null
@@ -658,7 +714,7 @@ export default function PhoneAgentPage() {
     setInLiveCall(false)
     setCallState('idle')
     setInterimText('')
-    void summarizeCall(liveTurns, liveConvId)
+    void summarizeCall(turnsSnapshot, liveConvId, durationSnapshot)
   }
 
   function handleSelectPersona(id: AvatarPersonaId) {
@@ -969,7 +1025,15 @@ export default function PhoneAgentPage() {
                 <div className="mb-1 flex items-center justify-between font-semibold text-emerald-300">
                   <span>Call summary</span>
                   <span className="flex items-center gap-2 text-[10px] font-medium text-slate-400">
-                    {callSummary.status === 'loading' ? 'Summarizing…' : callSummary.status === 'saved' ? 'Saved to Memory ✓' : callSummary.status === 'error' ? 'Failed' : ''}
+                    {callSummary.status === 'loading'
+                      ? 'Saving call summary…'
+                      : callSummary.status === 'saved'
+                        ? callSummary.tasksCreated && callSummary.tasksCreated > 0
+                          ? `Call summary saved · ${callSummary.tasksCreated} ${callSummary.tasksCreated === 1 ? 'task' : 'tasks'} created ✓`
+                          : 'Call summary saved ✓'
+                        : callSummary.status === 'error'
+                          ? 'Failed'
+                          : 'Call summary ready'}
                     <button type="button" onClick={() => setCallSummary(null)} title="Dismiss" className="text-slate-400 hover:text-white">
                       <X className="h-3.5 w-3.5" />
                     </button>

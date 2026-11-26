@@ -46,6 +46,7 @@ import type { Notification, UserSettings } from '@openagents/shared'
 import { LiveAvatar } from '@/components/chat/LiveAvatar'
 import { LABS_LINKS, useLabsEnabled } from '@/components/dashboard/labs'
 import { ComingSoonGate } from '@/components/dashboard/ComingSoonGate'
+import { CommandPalette } from '@/components/dashboard/CommandPalette'
 import { OnboardingWizard } from '@/components/onboarding/OnboardingWizard'
 import { InstallPrompt } from '@/components/pwa/InstallPrompt'
 import { VerifyEmailBanner } from '@/components/dashboard/VerifyEmailBanner'
@@ -424,6 +425,7 @@ export function AppShell({ children }: AppShellProps) {
         <main className="h-[100dvh] min-h-[100dvh] overflow-hidden">{children}</main>
         <OnboardingWizard />
         <InstallPrompt />
+        <CommandPalette />
       </div>
     )
   }
@@ -779,6 +781,7 @@ export function AppShell({ children }: AppShellProps) {
 
           <OnboardingWizard />
           <InstallPrompt />
+          <CommandPalette />
         </div>
       </div>
     </div>
