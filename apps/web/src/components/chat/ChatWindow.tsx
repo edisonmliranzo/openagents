@@ -245,7 +245,14 @@ function ModelRow({
             : 'text-[#344054] dark:text-[#c9d1e0]',
         )}
       >
-        <span className="truncate">{model}</span>
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          <span className="truncate">{model}</span>
+          {(model.endsWith(':free') || model === 'openrouter/free') && (
+            <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+              Free
+            </span>
+          )}
+        </span>
         {inUse ? (
           <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium">
             In use
@@ -2032,7 +2039,7 @@ export function ChatWindow({
                       rel="noreferrer noopener"
                       className="text-xs font-bold text-fuchsia-300 underline underline-offset-2 hover:text-white"
                     >
-                      Get 1 Key for 93+ Models at APIsRouter.dev ↗
+                      Get Free API Key at APIsRouter.dev ↗
                     </a>
                     <button
                       type="button"
@@ -2043,32 +2050,12 @@ export function ChatWindow({
                     </button>
                   </div>
                   <p className="mt-1 text-[11px] text-slate-300">
-                    {trial?.enabled && trial.remaining > 0 ? (
-                      <>
-                        <span className="mr-1 rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-200">
-                          {trial.remaining} free {trial.remaining === 1 ? 'message' : 'messages'} left
-                          {trial.window === 'day' ? ' today' : ''}
-                        </span>
-                        Free models powered by APIsRouter (Nemotron, Gemma 4).
-                        Get your own{' '}
-                        <code className="font-mono text-fuchsia-200">apisrouter.dev</code> key for no daily limit and
-                        premium models like Claude and GPT-6.
-                      </>
-                    ) : trial?.enabled && trial.remaining === 0 ? (
-                      <>
-                        <span className="mr-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-200">
-                          {trial.window === 'day' ? "Today's free messages used" : 'Free trial used up'}
-                        </span>
-                        {trial.window === 'day'
-                          ? 'They refill tomorrow. Add your APIsRouter key to keep going now with no limit.'
-                          : 'Add your key to continue — the account itself stays free.'}
-                      </>
-                    ) : (
-                      <>
-                        Your OpenAgents cloud workspace is 100% free. Paste your{' '}
-                        <code className="font-mono text-fuchsia-200">apisrouter.dev</code> key below to activate Veda:
-                      </>
-                    )}
+                    <span className="mr-1 rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-200">
+                      Free models included
+                    </span>
+                    Get your free <code className="font-mono text-fuchsia-200">apisrouter.dev</code> key for free
+                    messages on Free models (<code className="font-mono text-emerald-200">:free</code>), or add credit
+                    for 93+ frontier models like Claude &amp; GPT-6.
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -2095,7 +2082,7 @@ export function ChatWindow({
                         await sdk.users.upsertLlmKey('apisrouter', { apiKey: trimmed, isActive: true })
                         await sdk.users.updateSettings({
                           preferredProvider: 'apisrouter',
-                          preferredModel: 'claude-sonnet-5.5',
+                          preferredModel: 'nvidia/nemotron-3-ultra-550b-a55b:free',
                         })
                         setQuickApiKeyInput('')
                         setHasSavedApiKey(true)

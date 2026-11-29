@@ -44,6 +44,10 @@ const ALLOWED_LLM_HOSTS = new Set([
 
 const CURATED_MODELS = {
   apisrouter: [
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'google/gemma-4-31b-it:free',
+    'nvidia/nemotron-3.5-lightning:free',
+    'openrouter/free',
     'claude-sonnet-5.5',
     'claude-opus-5.5',
     'gpt-6.1-sol-pro',
@@ -3116,16 +3120,15 @@ export default {
                       '👉 Open **[Settings & Models → APIsRouter](/settings/config)**, paste your key, and send your message again.',
                     ].join('\n')
                   : [
-                      '### Welcome to OpenAgents — Your Cloud Workspace is 100% Free',
+                      '### Connect Your Free APIsRouter Key to Start',
                       '',
-                      'OpenAgents does not bundle free model keys — connect your own to start:',
+                      'Every OpenAgents user gets **free messages on Free models (`:free`)** using their own free APIsRouter key — **$0 balance required**:',
                       '',
-                      '1. **Recommended — All 93+ Frontier Models in 1 Key:**',
-                      '   Get an API key at **[APIsRouter.dev](https://apisrouter.dev/?ref=openagents)** to unlock `claude-sonnet-5.5`, `claude-opus-5.5`, `gpt-6.1-sol-pro`, `deepseek-v4.1-flash`, `gemini-4-argon`, `kimi-k2.7-code`, and `grok-4.7` with a single key.',
-                      '2. **Or Bring Your Own Key (BYOK):**',
-                      '   Use your existing key from Anthropic, OpenAI, Google Gemini, NVIDIA, DeepSeek, Groq, or xAI.',
+                      '1. **Get your free key at [APIsRouter.dev](https://apisrouter.dev/?ref=openagents)** — copy your `apr-sk-live-...` key.',
+                      '2. **Chat free on Free models (`:free`)** — Nemotron Ultra, Gemma 4, Nemotron Lightning, and `openrouter/free` work right away.',
+                      '3. **Upgrade anytime on APIsRouter** — add credit on APIsRouter to unlock 93+ paid frontier models (`claude-sonnet-5.5`, `gpt-6.1-sol-pro`, `deepseek-v4.1-flash`, `gemini-4-argon`, `kimi-k2.7-code`, `grok-4.7`) with the same key.',
                       '',
-                      '👉 Open **[Settings & Models → APIsRouter](/settings/config)** in the left sidebar, paste your key, and send your message again!',
+                      '👉 Paste your key in the bar above or in **[Settings & Models → APIsRouter](/settings/config)**, then send your message again!',
                     ].join('\n')
 
                 const completedAt = new Date().toISOString()
@@ -3245,9 +3248,18 @@ export default {
               // allow-listed models in order (free models first, cheap paid fallback).
               // BYOK users rotate through their own keys with their chosen model.
               const platformMode = trialMode || creditMode
+              const isUserFreeModel = !platformMode && activeProvider === 'apisrouter' && (preferredModel.endsWith(':free') || preferredModel === 'openrouter/free')
+              const freeFallbackModels = [
+                'nvidia/nemotron-3-ultra-550b-a55b:free',
+                'google/gemma-4-31b-it:free',
+                'nvidia/nemotron-3.5-lightning:free',
+                'openrouter/free',
+              ]
               const attempts = platformMode
                 ? Array.from(new Set([preferredModel, ...trialConfig(env).models])).map((model) => ({ apiKey, model }))
-                : keyCandidates.map((c) => ({ apiKey: c.apiKey, model: preferredModel }))
+                : isUserFreeModel
+                  ? Array.from(new Set([preferredModel, ...freeFallbackModels])).map((model) => ({ apiKey: keyCandidates[0].apiKey, model }))
+                  : keyCandidates.map((c) => ({ apiKey: c.apiKey, model: preferredModel }))
               for (const attempt of attempts) {
                 llmRes = await fetch(`${baseUrl}/chat/completions`, {
                   method: 'POST',
@@ -3270,9 +3282,9 @@ export default {
                 }
                 lastStatus = llmRes.status
                 lastText = await llmRes.text().catch(() => '')
-                // Platform mode: any failure (model missing, busy, rate-limited) tries the next model.
-                // BYOK: only rotate to backup keys on auth / quota / rate-limit failures.
-                if (!platformMode && ![401, 402, 403, 429].includes(llmRes.status)) break
+                // Platform mode or user :free model: fall back to next free model if busy/unavailable.
+                // Paid BYOK: only rotate to backup keys on auth / quota / rate-limit failures.
+                if (!platformMode && !isUserFreeModel && ![401, 402, 403, 429].includes(llmRes.status)) break
               }
 
               if (!llmRes || !llmRes.ok) {
