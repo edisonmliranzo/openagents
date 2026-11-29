@@ -216,12 +216,14 @@ function ModelRow({
   model,
   inUse,
   favorite,
+  isFree,
   onToggleFavorite,
   onSelect,
 }: {
   model: string
   inUse: boolean
   favorite: boolean
+  isFree?: boolean
   onToggleFavorite: () => void
   onSelect: () => void
 }) {
@@ -247,9 +249,9 @@ function ModelRow({
       >
         <span className="flex min-w-0 items-center gap-1.5 truncate">
           <span className="truncate">{model}</span>
-          {(model.endsWith(':free') || model === 'openrouter/free') && (
+          {(isFree || model.endsWith(':free') || model === 'openrouter/free') && (
             <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              Free
+              Free · 25/day
             </span>
           )}
         </span>
@@ -732,20 +734,31 @@ export function ChatWindow({
     [activeProvider, ollamaModels, liveProviderModels, runtimeSettings?.preferredModel],
   )
 
+  const [liveFreeModels, setLiveFreeModels] = useState<string[]>([])
+  const [showFreeOnly, setShowFreeOnly] = useState(false)
+  const liveFreeSet = useMemo(() => new Set(liveFreeModels), [liveFreeModels])
+
   // Refresh the live model catalog whenever the runtime provider changes.
   useEffect(() => {
     if (activeProvider === 'ollama') {
       setLiveProviderModels([])
+      setLiveFreeModels([])
       return
     }
     let cancelled = false
     sdk.agent
       .listProviderModels(activeProvider)
-      .then((result) => {
-        if (!cancelled) setLiveProviderModels(result.models ?? [])
+      .then((result: any) => {
+        if (!cancelled) {
+          setLiveProviderModels(result.models ?? [])
+          setLiveFreeModels(Array.isArray(result.freeModels) ? result.freeModels : [])
+        }
       })
       .catch(() => {
-        if (!cancelled) setLiveProviderModels([])
+        if (!cancelled) {
+          setLiveProviderModels([])
+          setLiveFreeModels([])
+        }
       })
     return () => {
       cancelled = true
@@ -766,9 +779,12 @@ export function ChatWindow({
   const favoriteSet = useMemo(() => new Set(providerFavorites), [providerFavorites])
   const filteredProviderModelOptions = useMemo(() => {
     const q = modelSearchQuery.trim().toLowerCase()
-    if (!q) return providerModelOptions
-    return providerModelOptions.filter((m) => m.toLowerCase().includes(q))
-  }, [providerModelOptions, modelSearchQuery])
+    return providerModelOptions.filter((m) => {
+      if (showFreeOnly && !(liveFreeSet.has(m) || m.endsWith(':free') || m === 'openrouter/free')) return false
+      if (q && !m.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [providerModelOptions, modelSearchQuery, showFreeOnly, liveFreeSet])
   const favoriteOptions = useMemo(
     () => filteredProviderModelOptions.filter((m) => favoriteSet.has(m)),
     [filteredProviderModelOptions, favoriteSet],
@@ -1722,9 +1738,9 @@ export function ChatWindow({
                     })}
                   </div>
 
-                  {/* Search bar inside model picker */}
-                  <div className="border-b border-[#f2f4f7] px-3 py-2 dark:border-[#2d3347]">
-                    <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-1.5 dark:bg-[#141824]">
+                  {/* Search bar + FREE filter pill inside model picker */}
+                  <div className="flex items-center gap-2 border-b border-[#f2f4f7] px-3 py-2 dark:border-[#2d3347]">
+                    <div className="flex flex-1 items-center gap-2 rounded-xl bg-slate-50 px-3 py-1.5 dark:bg-[#141824]">
                       <Search size={13} className="shrink-0 text-slate-400" />
                       <input
                         type="text"
@@ -1743,6 +1759,18 @@ export function ChatWindow({
                         </button>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFreeOnly((v) => !v)}
+                      className={clsx(
+                        'shrink-0 rounded-full px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider transition',
+                        showFreeOnly
+                          ? 'bg-emerald-500 text-white shadow-sm'
+                          : 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400',
+                      )}
+                    >
+                      Free (25/day)
+                    </button>
                   </div>
 
                   {modelScope === 'chat' && (
@@ -1783,6 +1811,7 @@ export function ChatWindow({
                             model={model}
                             inUse={inUseModel === model}
                             favorite
+                            isFree={liveFreeSet.has(model)}
                             onToggleFavorite={() => toggleFavoriteModel(model)}
                             onSelect={() => {
                               void selectModel(model)
@@ -1802,6 +1831,7 @@ export function ChatWindow({
                         model={model}
                         inUse={inUseModel === model}
                         favorite={false}
+                        isFree={liveFreeSet.has(model)}
                         onToggleFavorite={() => toggleFavoriteModel(model)}
                         onSelect={() => {
                           void selectModel(model)

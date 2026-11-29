@@ -46,7 +46,14 @@ const CURATED_MODELS = {
   apisrouter: [
     'nvidia/nemotron-3-ultra-550b-a55b:free',
     'google/gemma-4-31b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
     'nvidia/nemotron-3.5-lightning:free',
+    'baidu/ernie-5.5-flash-preview:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'particle-ai/particle-1:free',
+    'recursive/flint-v1.0:free',
+    'liquid/lfm-3-1.7b:free',
     'openrouter/free',
     'claude-sonnet-5.5',
     'claude-opus-5.5',
@@ -691,7 +698,10 @@ function friendlyProviderError(status, provider, rawText = '') {
     return `Your ${label} API key was rejected (invalid, expired, or revoked). Update it in **[Settings → AI Models & Keys](/settings/config)**.`
   }
   if (status === 402) {
-    return `Your ${label} account is out of credits. Top up at ${provider === 'apisrouter' ? '**[apisrouter.dev](https://apisrouter.dev/?ref=openagents)**' : 'your provider dashboard'} and try again.`
+    if (provider === 'apisrouter') {
+      return `This paid model requires a funded APIsRouter wallet ($1+). Switch to any green **FREE** model in the model picker for **25 free messages/day**, or add $1+ at **[apisrouter.dev](https://apisrouter.dev/?ref=openagents)** to unlock **100 free/day** + all 93 paid frontier models.`
+    }
+    return `Your ${label} account is out of credits. Top up at your provider dashboard and try again.`
   }
   if (status === 404) {
     return `The selected model isn't available on ${label}. Pick another model from the model picker.`
@@ -2484,12 +2494,37 @@ export default {
               })
               if (res.ok) {
                 const data = await res.json().catch(() => ({}))
-                const liveList = Array.isArray(data?.data)
-                  ? data.data.map((m) => m?.id).filter(Boolean)
-                  : []
-                if (liveList.length > 0) {
-                  const merged = Array.from(new Set([...curated, ...liveList]))
-                  return jsonResponse({ models: merged, source: 'live' }, 200, origin)
+                const rawItems = Array.isArray(data?.data) ? data.data : []
+                const freeModels = []
+                const paidModels = []
+                let freeTierLimits = null
+                for (const m of rawItems) {
+                  const id = m?.id
+                  if (!id) continue
+                  const isFree =
+                    Boolean(m?.is_free) ||
+                    (m?.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0) ||
+                    String(id).endsWith(':free') ||
+                    id === 'openrouter/free'
+                  if (isFree) {
+                    freeModels.push(id)
+                    if (!freeTierLimits && m?.free_tier_limits) freeTierLimits = m.free_tier_limits
+                  } else {
+                    paidModels.push(id)
+                  }
+                }
+                if (freeModels.length + paidModels.length > 0) {
+                  const merged = Array.from(new Set([...freeModels, ...curated, ...paidModels]))
+                  return jsonResponse(
+                    {
+                      models: merged,
+                      freeModels: Array.from(new Set(freeModels)),
+                      freeTierLimits,
+                      source: 'live',
+                    },
+                    200,
+                    origin,
+                  )
                 }
               }
             } catch {
