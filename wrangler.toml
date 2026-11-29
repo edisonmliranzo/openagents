@@ -12,17 +12,17 @@ compatibility_date = "2024-09-23"
 # TRIAL_MODELS is the hard allow-list: the platform key can only ever call
 # these cheap models. Expensive models always require the user's own key.
 [vars]
-TRIAL_WINDOW = "lifetime"
-TRIAL_MESSAGES = "15"
+TRIAL_WINDOW = "day"
+TRIAL_MESSAGES = "20"
 TRIAL_PROVIDER = "apisrouter"
-TRIAL_MODELS = "deepseek-v4.1-flash,gemini-3.8-flash,llama-4-scout"
+TRIAL_MODELS = "nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free,nvidia/nemotron-3.5-lightning:free,openrouter/free,qwen3.7-flash"
 
 # Anti-abuse fences around the platform key. All optional; defaults shown.
 TRIAL_REQUIRE_VERIFIED = "true"        # trial only for verified identities
 TRIAL_MIN_ACCOUNT_AGE_MINUTES = "10"   # blocks instant sign-up-and-drain
-TRIAL_IP_DAILY_MESSAGES = "30"         # per network, across all accounts
-TRIAL_GLOBAL_DAILY_MESSAGES = "200"    # hard stop for the whole platform
-TRIAL_MAX_OUTPUT_TOKENS = "700"        # caps cost per trial message
+TRIAL_IP_DAILY_MESSAGES = "60"         # per network, across all accounts
+TRIAL_GLOBAL_DAILY_MESSAGES = "3000"   # hard stop for the whole platform
+TRIAL_MAX_OUTPUT_TOKENS = "900"        # caps cost per trial message
 
 # PayPal billing (one-time payment -> plan for N days).
 # Set PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET as Worker secrets.

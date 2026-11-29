@@ -1000,7 +1000,15 @@ async function getUserApiKeyCandidates(env, userId, provider) {
  *      TRIAL_MODELS      comma-separated allow-list
  *      TRIAL_MODEL       optional primary override
  */
-const DEFAULT_TRIAL_MODELS = ['deepseek-v4.1-flash', 'gemini-3.8-flash', 'llama-4-scout']
+// Free daily tier via APIsRouter: OpenRouter free models first, then the
+// cheapest paid model as a safety net if every free model is busy.
+const DEFAULT_TRIAL_MODELS = [
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'openrouter/free',
+  'qwen3.7-flash',
+]
 
 function trialConfig(env) {
   const key = String(env.PLATFORM_LLM_KEY || '').trim()
@@ -3091,13 +3099,17 @@ export default {
                   ? blockedReply
                   : trial.enabled
                   ? [
-                      `### Your ${trial.limit}-message free trial is used up`,
+                      trial.window === 'day'
+                        ? `### You've used today's ${trial.limit} free messages`
+                        : `### Your ${trial.limit}-message free trial is used up`,
                       '',
-                      'Your OpenAgents account stays **free forever** — you only pay your AI provider for what you use.',
+                      trial.window === 'day'
+                        ? 'Your free messages refill tomorrow (midnight UTC). Want to keep going right now — with no daily limit?'
+                        : 'Your OpenAgents account stays **free forever** — you only pay your AI provider for what you use.',
                       '',
-                      '**Add a key to keep going (recommended):**',
+                      '**Get your own APIsRouter key (recommended):**',
                       '',
-                      '1. **One key, 93+ frontier models** — create an account at **[APIsRouter.dev](https://apisrouter.dev/?ref=openagents)** and copy the `apr-sk-live-...` key. It unlocks `claude-sonnet-5.5`, `gpt-6.1-sol-pro`, `deepseek-v4.1-flash`, `gemini-4-argon`, `kimi-k2.7-code`, and `grok-4.7`.',
+                      '1. **One key, 93+ frontier models** — create an account at **[APIsRouter.dev](https://apisrouter.dev/?ref=openagents)** and copy the `apr-sk-live-...` key. It unlocks `claude-sonnet-5.5`, `gpt-6.1-sol-pro`, `deepseek-v4.1-flash`, `gemini-4-argon`, `kimi-k2.7-code`, `grok-4.7` and every free model, with no daily cap.',
                       '2. **Or bring your own key (BYOK)** — Anthropic, OpenAI, Google Gemini, NVIDIA, DeepSeek, Groq, xAI, or a local Ollama.',
                       '3. **No key? Buy credits with PayPal** — packs from $5 in **[Billing](/billing)** let you keep chatting right away.',
                       '',
@@ -3229,27 +3241,38 @@ export default {
               let llmRes = null
               let lastStatus = 0
               let lastText = ''
-              for (const candidate of keyCandidates) {
+              // Free tier / credits run on the platform APIsRouter key and walk the
+              // allow-listed models in order (free models first, cheap paid fallback).
+              // BYOK users rotate through their own keys with their chosen model.
+              const platformMode = trialMode || creditMode
+              const attempts = platformMode
+                ? Array.from(new Set([preferredModel, ...trialConfig(env).models])).map((model) => ({ apiKey, model }))
+                : keyCandidates.map((c) => ({ apiKey: c.apiKey, model: preferredModel }))
+              for (const attempt of attempts) {
                 llmRes = await fetch(`${baseUrl}/chat/completions`, {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${candidate.apiKey}`,
+                    Authorization: `Bearer ${attempt.apiKey}`,
                   },
                   body: JSON.stringify({
-                    model: preferredModel,
+                    model: attempt.model,
                     messages: llmMessages,
                     stream: true,
                     // Trial traffic gets a hard output cap so one message
                     // cannot generate an expensive long completion.
-                    ...(trialMode ? { max_tokens: trialAbuseConfig(env).maxOutputTokens } : {}),
+                    ...(platformMode ? { max_tokens: trialAbuseConfig(env).maxOutputTokens } : {}),
                   }),
                 })
-                if (llmRes.ok) break
+                if (llmRes.ok) {
+                  preferredModel = attempt.model
+                  break
+                }
                 lastStatus = llmRes.status
                 lastText = await llmRes.text().catch(() => '')
-                // Only rotate to backup keys on auth / quota / rate-limit failures
-                if (![401, 402, 403, 429].includes(llmRes.status)) break
+                // Platform mode: any failure (model missing, busy, rate-limited) tries the next model.
+                // BYOK: only rotate to backup keys on auth / quota / rate-limit failures.
+                if (!platformMode && ![401, 402, 403, 429].includes(llmRes.status)) break
               }
 
               if (!llmRes || !llmRes.ok) {

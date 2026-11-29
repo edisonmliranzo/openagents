@@ -585,6 +585,7 @@ export function ChatWindow({
     limit: number
     used: number
     remaining: number
+    window?: string
     hasOwnKey: boolean
   } | null>(null)
   const [webSearchOn, setWebSearchOn] = useState(false)
@@ -846,6 +847,7 @@ export function ChatWindow({
           limit: number
           used: number
           remaining: number
+          window?: string
           hasOwnKey: boolean
         }>('/api/v1/trial')
         .then(setTrial)
@@ -2044,18 +2046,22 @@ export function ChatWindow({
                     {trial?.enabled && trial.remaining > 0 ? (
                       <>
                         <span className="mr-1 rounded bg-emerald-500/20 px-1.5 py-0.5 font-semibold text-emerald-200">
-                          {trial.remaining} free trial {trial.remaining === 1 ? 'message' : 'messages'} left
+                          {trial.remaining} free {trial.remaining === 1 ? 'message' : 'messages'} left
+                          {trial.window === 'day' ? ' today' : ''}
                         </span>
-                        Runs on fast, low-cost models only (DeepSeek Flash, Gemini Flash, Llama Scout).
-                        Premium models like Claude and GPT-6 need your own{' '}
-                        <code className="font-mono text-fuchsia-200">apisrouter.dev</code> key.
+                        Free models powered by APIsRouter (Nemotron, Gemma 4).
+                        Get your own{' '}
+                        <code className="font-mono text-fuchsia-200">apisrouter.dev</code> key for no daily limit and
+                        premium models like Claude and GPT-6.
                       </>
                     ) : trial?.enabled && trial.remaining === 0 ? (
                       <>
                         <span className="mr-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-200">
-                          Free trial used up
+                          {trial.window === 'day' ? "Today's free messages used" : 'Free trial used up'}
                         </span>
-                        Add your key to continue — the account itself stays free.
+                        {trial.window === 'day'
+                          ? 'They refill tomorrow. Add your APIsRouter key to keep going now with no limit.'
+                          : 'Add your key to continue — the account itself stays free.'}
                       </>
                     ) : (
                       <>
