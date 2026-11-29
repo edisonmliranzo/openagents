@@ -3012,6 +3012,44 @@ export default {
             }
           }
 
+          // Paid PayPal credits: when the user has no own key and no trial left,
+          // spend credits on the platform key (same cheap allow-listed models).
+          let creditMode = false
+          let creditsRemaining = null
+          if (!apiKey) {
+            const trial = trialConfig(env)
+            const CREDITS_PER_MESSAGE = 5
+            if (trial.key) {
+              try {
+                const res = await env.DB.prepare(
+                  'UPDATE user_credits SET balance = balance - ?, updated_at = ? WHERE user_id = ? AND balance >= ?',
+                )
+                  .bind(CREDITS_PER_MESSAGE, new Date().toISOString(), user.id, CREDITS_PER_MESSAGE)
+                  .run()
+                if (Number(res?.meta?.changes || 0) > 0) {
+                  const row = await env.DB.prepare('SELECT balance FROM user_credits WHERE user_id = ?').bind(user.id).first()
+                  creditsRemaining = Number(row?.balance || 0)
+                  apiKey = trial.key
+                  activeProvider = trial.provider
+                  preferredModel = trial.model
+                  baseUrl = validateSafeLlmBaseUrl(null, activeProvider)
+                  creditMode = true
+                  trialBlockedReason = null
+                  await recordUsageEvent(env, user.id, 'credit_message', {
+                    provider: activeProvider,
+                    model: preferredModel,
+                    spent: CREDITS_PER_MESSAGE,
+                    remaining: creditsRemaining,
+                  })
+                }
+              } catch {
+                // user_credits table not created yet: user has no credits
+              }
+            }
+          }
+          void creditMode
+          void creditsRemaining
+
           const { readable, writable } = new TransformStream()
           const writer = writable.getWriter()
           const encoder = new TextEncoder()
@@ -3061,6 +3099,7 @@ export default {
                       '',
                       '1. **One key, 93+ frontier models** — create an account at **[APIsRouter.dev](https://apisrouter.dev/?ref=openagents)** and copy the `apr-sk-live-...` key. It unlocks `claude-sonnet-5.5`, `gpt-6.1-sol-pro`, `deepseek-v4.1-flash`, `gemini-4-argon`, `kimi-k2.7-code`, and `grok-4.7`.',
                       '2. **Or bring your own key (BYOK)** — Anthropic, OpenAI, Google Gemini, NVIDIA, DeepSeek, Groq, xAI, or a local Ollama.',
+                      '3. **No key? Buy credits with PayPal** — packs from $5 in **[Billing](/billing)** let you keep chatting right away.',
                       '',
                       '👉 Open **[Settings & Models → APIsRouter](/settings/config)**, paste your key, and send your message again.',
                     ].join('\n')
