@@ -185,11 +185,25 @@ async function runDueCronJobs(env, h) {
       await env.DB.prepare('UPDATE auto_cron_state SET nextRunAt = ?, lastRunAt = ?, updatedAt = ? WHERE jobId = ?')
         .bind(next, nowIso, nowIso, job.id).run()
       const run = await executeCronJob(env, h, job.userId, job)
-      if (job.deliveryMode === 'webhook' && /^https:\/\//.test(job.deliveryTarget || '')) {
+      const isSafeWebhook = (raw) => {
+        try {
+          const u = new URL(String(raw || '').trim())
+          if (u.protocol !== 'https:' || u.username || u.password) return false
+          const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+          if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false
+          if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false
+          if (/^(::1|::|fc|fd|fe80:)/i.test(host)) return false
+          return true
+        } catch {
+          return false
+        }
+      }
+      if (job.deliveryMode === 'webhook' && isSafeWebhook(job.deliveryTarget)) {
         await fetch(job.deliveryTarget, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ jobId: job.id, name: job.name, runId: run.runId, summary: run.summary, createdAt: run.createdAt }),
+          redirect: 'manual',
           signal: AbortSignal.timeout(6000),
         }).catch(() => null)
       } else {

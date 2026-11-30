@@ -10,8 +10,13 @@ const DELETE_SLUG_RE = /^\/api\/v1\/artifacts\/published\/([a-zA-Z0-9_-]{1,80})$
 
 const HTML_SECURITY_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
-  'Content-Security-Policy': "default-src 'self' 'unsafe-inline' https: data: blob:; frame-ancestors 'self';",
+  // sandbox WITHOUT allow-same-origin puts published HTML in an opaque null origin,
+  // completely preventing scripts from accessing openagents.us localStorage, cookies, or APIs.
+  'Content-Security-Policy':
+    "sandbox allow-scripts allow-forms allow-popups; default-src 'unsafe-inline' https: data: blob:; frame-ancestors 'none';",
   'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
 }
 
 let schemaReady = false
@@ -143,6 +148,10 @@ export async function handlePublicArtifactRoutes({ request, env, url, path, meth
 
   if (isPublish) {
     if (method !== 'POST') return json({ statusCode: 405, message: 'Method not allowed' }, 405)
+    if (typeof h?.hitRateLimit === 'function') {
+      const limited = await h.hitRateLimit(env, `pubart:${user.id}`, 15, 60_000)
+      if (limited) return json({ statusCode: 429, message: 'Too many publish requests. Try again shortly.' }, 429)
+    }
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== 'object') {
       return json({ statusCode: 400, message: 'Invalid JSON body' }, 400)

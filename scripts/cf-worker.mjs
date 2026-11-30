@@ -592,7 +592,7 @@ async function requireAuth(request, env) {
   try {
     const secret = await getJwtSecret(env)
     const payload = await verifyJwtHs256(token, secret)
-    if (!payload?.sub) return null
+    if (!payload?.sub || payload.typ === 'refresh') return null
 
     const user = await env.DB.prepare(
       'SELECT id, email, name, avatarUrl, role, createdAt FROM users WHERE id = ? LIMIT 1',
@@ -1881,7 +1881,7 @@ export default {
           const rawRefresh = String(body.refreshToken || '').trim()
           const secret = await getJwtSecret(env)
           const payload = await verifyJwtHs256(rawRefresh, secret)
-          if (!payload?.sub || !env.DB) {
+          if (!payload?.sub || payload.typ !== 'refresh' || !env.DB) {
             return jsonResponse({ statusCode: 401, message: 'Invalid or expired refresh token.' }, 401, origin)
           }
           const user = await env.DB.prepare(
@@ -2862,9 +2862,27 @@ export default {
               return []
             }
           }
-          const fetchPageText = async (u) => {
+          const isSafePublicWebUrl = (raw) => {
             try {
-              const r = await fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OpenAgentsBot/1.0)' } }, 5000)
+              const p = new URL(String(raw || '').trim())
+              if ((p.protocol !== 'https:' && p.protocol !== 'http:') || p.username || p.password) return false
+              const host = p.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+              if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false
+              if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false
+              if (/^(::1|::|fc|fd|fe80:)/i.test(host)) return false
+              return true
+            } catch {
+              return false
+            }
+          }
+          const fetchPageText = async (u) => {
+            if (!isSafePublicWebUrl(u)) return ''
+            try {
+              const r = await fetchWithTimeout(
+                u,
+                { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OpenAgentsBot/1.0)' }, redirect: 'manual' },
+                5000,
+              )
               if (!r.ok || !(r.headers.get('content-type') || '').includes('text/html')) return ''
               return stripHtml((await r.text()).slice(0, 400000)).slice(0, 4000)
             } catch {
