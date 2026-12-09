@@ -34,6 +34,8 @@ export default function LoginPage() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [totpCode, setTotpCode] = useState('')
+  const [needs2fa, setNeeds2fa] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [googleLoading, setGoogleLoading] = useState(false)
@@ -140,13 +142,49 @@ export default function LoginPage() {
       }
 
       if (mode === 'login') {
-        await safeLogin(email, password)
+        if (needs2fa) {
+          const code = totpCode.trim()
+          if (!code) {
+            setError('Enter your 6-digit authenticator code (or backup code).')
+            setLoading(false)
+            return
+          }
+          const result = await sdk.client.post<{
+            user: NonNullable<ReturnType<typeof useAuthStore.getState>['user']>
+            tokens: { accessToken: string; refreshToken: string; expiresIn: number }
+          }>('/api/v1/auth/login', { email, password, totpCode: code })
+          sdk.client.setTokens(result.tokens)
+          if (typeof document !== 'undefined') {
+            const secure = window.location.protocol === 'https:' ? '; secure' : ''
+            document.cookie = `openagents-authed=1; path=/; max-age=604800; samesite=lax${secure}`
+          }
+          useAuthStore.setState({
+            user: result.user,
+            accessToken: result.tokens.accessToken,
+            refreshToken: result.tokens.refreshToken,
+            tokenExpiresIn: result.tokens.expiresIn,
+            hydrated: true,
+          })
+        } else {
+          await safeLogin(email, password)
+        }
       } else {
         await safeRegister(email, password, name || undefined)
       }
       navigateAfterAuth()
     } catch (err: any) {
-      setError(toErrorMessage(err, mode === 'login' ? 'Login failed' : 'Registration failed'))
+      const rawMsg = typeof err?.message === 'string' ? err.message : ''
+      const parsedMsg = toErrorMessage(err, mode === 'login' ? 'Login failed' : 'Registration failed')
+      if (
+        mode === 'login' &&
+        (/requires2fa/i.test(rawMsg) || /2fa code required/i.test(rawMsg) || /2fa code required/i.test(parsedMsg))
+      ) {
+        setNeeds2fa(true)
+        setError('Two-factor authentication is enabled. Enter your 6-digit authenticator code.')
+        setLoading(false)
+        return
+      }
+      setError(parsedMsg)
       setLoading(false)
     }
   }
@@ -261,6 +299,8 @@ export default function LoginPage() {
             onClick={() => {
               setMode('login')
               setError('')
+              setNeeds2fa(false)
+              setTotpCode('')
             }}
             className={`rounded-lg py-2 text-sm font-semibold transition ${
               mode === 'login'
@@ -275,6 +315,8 @@ export default function LoginPage() {
             onClick={() => {
               setMode('register')
               setError('')
+              setNeeds2fa(false)
+              setTotpCode('')
             }}
             className={`rounded-lg py-2 text-sm font-semibold transition ${
               mode === 'register'
@@ -322,6 +364,27 @@ export default function LoginPage() {
             className="oa-input-surface h-11 w-full rounded-xl px-4 outline-none focus:border-red-400 focus:ring-2 focus:ring-red-500/20"
             style={{ width: '100%', height: '44px', padding: '0 16px', borderRadius: '12px', border: '1px solid rgba(148, 163, 184, 0.25)', background: 'rgba(15, 23, 42, 0.65)', color: '#f8fafc', fontSize: '14px' }}
           />
+
+          {mode === 'login' && needs2fa && (
+            <div className="space-y-1.5">
+              <label htmlFor="oa-totp-code" className="block text-xs font-medium text-emerald-300">
+                Authenticator Code (2FA)
+              </label>
+              <input
+                id="oa-totp-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={12}
+                placeholder="6-digit code (or backup code)"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                required
+                className="oa-input-surface h-11 w-full rounded-xl px-4 font-mono tracking-widest outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/20"
+                style={{ width: '100%', height: '44px', padding: '0 16px', borderRadius: '12px', border: '1px solid rgba(52, 211, 153, 0.45)', background: 'rgba(15, 23, 42, 0.8)', color: '#f8fafc', fontSize: '14px' }}
+              />
+            </div>
+          )}
 
           {mode === 'register' && (
             <div className="space-y-2 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-xs text-slate-300">

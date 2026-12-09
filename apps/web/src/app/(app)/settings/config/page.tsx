@@ -23,6 +23,11 @@ import {
   Terminal,
   ChevronDown,
   ChevronRight,
+  Shield,
+  ShieldCheck,
+  ShieldAlert,
+  Lock,
+  LogOut,
 } from 'lucide-react'
 import type { LlmApiKey, UserDomain, UserDomainProvider, UserDomainStatus } from '@openagents/shared'
 import { LLM_MODEL_OPTIONS, LLM_PROVIDER_CAPABILITIES } from '@openagents/shared'
@@ -440,6 +445,35 @@ export default function ConfigPage() {
   const [copiedPersonalField, setCopiedPersonalField] = useState<'url' | 'key' | 'curl' | null>(null)
   const [showPersonalExample, setShowPersonalExample] = useState(false)
 
+  // Security Center — 2FA, Sessions & AI Firewall
+  const [securityPosture, setSecurityPosture] = useState<{
+    score: number
+    totpEnabled: boolean
+    secretRedaction: boolean
+    promptInjectionGuard: boolean
+    auditChainVerified: boolean | null
+    auditChainEntries: number | null
+  }>({
+    score: 0,
+    totpEnabled: false,
+    secretRedaction: true,
+    promptInjectionGuard: true,
+    auditChainVerified: null,
+    auditChainEntries: null,
+  })
+  const [isLoadingSecurity, setIsLoadingSecurity] = useState(false)
+  const [isVerifyingChain, setIsVerifyingChain] = useState(false)
+  const [isUpdatingPolicy, setIsUpdatingPolicy] = useState<'secretRedaction' | 'promptInjectionGuard' | null>(null)
+  const [twoFaSetup, setTwoFaSetup] = useState<{ secret: string; otpauthUrl: string; backupCodes: string[] } | null>(null)
+  const [isStarting2fa, setIsStarting2fa] = useState(false)
+  const [totpVerifyCode, setTotpVerifyCode] = useState('')
+  const [isVerifying2fa, setIsVerifying2fa] = useState(false)
+  const [totpDisableCode, setTotpDisableCode] = useState('')
+  const [isDisabling2fa, setIsDisabling2fa] = useState(false)
+  const [isRevokingSessions, setIsRevokingSessions] = useState(false)
+  const [copiedSecurityField, setCopiedSecurityField] = useState<'secret' | 'uri' | 'backup' | null>(null)
+  const [securityToast, setSecurityToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+
   const [isLoading, setIsLoading] = useState(false)
   const [isSavingActive, setIsSavingActive] = useState(false)
   const [savedActiveLabel, setSavedActiveLabel] = useState('')
@@ -619,6 +653,213 @@ export default function ConfigPage() {
   }, [])
 
   useEffect(() => { void loadPersonalKeys() }, [loadPersonalKeys])
+
+  const showSecurityToast = useCallback((text: string, kind: 'success' | 'error' = 'success') => {
+    setSecurityToast({ kind, text })
+    setTimeout(() => {
+      setSecurityToast((prev) => (prev?.text === text ? null : prev))
+    }, 4500)
+  }, [])
+
+  const loadSecurityPosture = useCallback(async () => {
+    setIsLoadingSecurity(true)
+    try {
+      const data = await sdk.client.get<Record<string, any>>('/api/v1/security/posture')
+      if (data && typeof data === 'object') {
+        const score = typeof data.score === 'number'
+          ? data.score
+          : typeof data.securityScore === 'number'
+            ? data.securityScore
+            : 0
+        const totpEnabled = Boolean(
+          data.totpEnabled ?? data.twoFactorEnabled ?? data.mfaEnabled ?? data.twoFactor?.enabled,
+        )
+        const secretRedaction = Boolean(
+          data.policy?.secretRedaction
+            ?? data.policy?.redactSecrets
+            ?? data.secretRedaction
+            ?? data.redactSecrets
+            ?? true,
+        )
+        const promptInjectionGuard = Boolean(
+          data.policy?.promptInjectionGuard
+            ?? data.policy?.injectionGuard
+            ?? data.promptInjectionGuard
+            ?? data.injectionGuard
+            ?? true,
+        )
+        const auditChainVerified = typeof data.auditChain?.verified === 'boolean'
+          ? data.auditChain.verified
+          : typeof data.auditChainVerified === 'boolean'
+            ? data.auditChainVerified
+            : null
+        const auditChainEntries = typeof data.auditChain?.entries === 'number'
+          ? data.auditChain.entries
+          : typeof data.auditChain?.count === 'number'
+            ? data.auditChain.count
+            : null
+        setSecurityPosture({
+          score: Math.max(0, Math.min(100, Math.round(score))),
+          totpEnabled,
+          secretRedaction,
+          promptInjectionGuard,
+          auditChainVerified,
+          auditChainEntries,
+        })
+      }
+    } catch {
+      // Ignore if security endpoint is not yet active
+    } finally {
+      setIsLoadingSecurity(false)
+    }
+  }, [])
+
+  useEffect(() => { void loadSecurityPosture() }, [loadSecurityPosture])
+
+  function copySecurityText(field: 'secret' | 'uri' | 'backup', value: string) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(value)
+      setCopiedSecurityField(field)
+      setTimeout(() => setCopiedSecurityField((prev) => (prev === field ? null : prev)), 2000)
+    }
+  }
+
+  async function handleVerifyAuditChain() {
+    setIsVerifyingChain(true)
+    try {
+      const res = await sdk.client.get<Record<string, any>>('/api/v1/security/verify-chain')
+      const valid = Boolean(res?.valid ?? res?.verified ?? res?.ok)
+      const count = typeof res?.entries === 'number'
+        ? res.entries
+        : typeof res?.checked === 'number'
+          ? res.checked
+          : typeof res?.count === 'number'
+            ? res.count
+            : null
+      setSecurityPosture((prev) => ({
+        ...prev,
+        auditChainVerified: valid,
+        auditChainEntries: count ?? prev.auditChainEntries,
+      }))
+      showSecurityToast(
+        valid
+          ? `Audit chain verified${count !== null ? ` (${count} entries intact)` : ''}.`
+          : 'Audit chain integrity check reported a mismatch.',
+        valid ? 'success' : 'error',
+      )
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to verify audit chain'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      showSecurityToast(msg, 'error')
+    } finally {
+      setIsVerifyingChain(false)
+    }
+  }
+
+  async function handleToggleSecurityPolicy(field: 'secretRedaction' | 'promptInjectionGuard') {
+    const nextValue = !securityPosture[field]
+    const nextPolicy = {
+      secretRedaction: field === 'secretRedaction' ? nextValue : securityPosture.secretRedaction,
+      promptInjectionGuard: field === 'promptInjectionGuard' ? nextValue : securityPosture.promptInjectionGuard,
+    }
+    setIsUpdatingPolicy(field)
+    try {
+      await sdk.client.patch('/api/v1/security/policy', nextPolicy)
+      setSecurityPosture((prev) => ({ ...prev, ...nextPolicy }))
+      showSecurityToast(
+        field === 'secretRedaction'
+          ? `Secret & PII Redaction Firewall ${nextValue ? 'enabled' : 'disabled'}.`
+          : `Prompt-Injection Guard ${nextValue ? 'enabled' : 'disabled'}.`,
+      )
+      await loadSecurityPosture()
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to update security policy'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      showSecurityToast(msg, 'error')
+    } finally {
+      setIsUpdatingPolicy(null)
+    }
+  }
+
+  async function handleStart2faSetup() {
+    setIsStarting2fa(true)
+    try {
+      const res = await sdk.client.post<Record<string, any>>('/api/v1/security/2fa/setup', {})
+      const secret = String(res?.secret ?? res?.base32 ?? '')
+      const otpauthUrl = String(res?.otpauthUrl ?? res?.otpauthUri ?? res?.uri ?? '')
+      const backupCodes = Array.isArray(res?.backupCodes)
+        ? res.backupCodes.map(String)
+        : Array.isArray(res?.recoveryCodes)
+          ? res.recoveryCodes.map(String)
+          : []
+      setTwoFaSetup({ secret, otpauthUrl, backupCodes })
+      setTotpVerifyCode('')
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to start 2FA setup'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      showSecurityToast(msg, 'error')
+    } finally {
+      setIsStarting2fa(false)
+    }
+  }
+
+  async function handleConfirm2fa() {
+    const code = totpVerifyCode.trim()
+    if (!code) {
+      showSecurityToast('Enter the 6-digit code from your authenticator app.', 'error')
+      return
+    }
+    setIsVerifying2fa(true)
+    try {
+      await sdk.client.post('/api/v1/security/2fa/verify', { code, totpCode: code })
+      setTwoFaSetup(null)
+      setTotpVerifyCode('')
+      showSecurityToast('Authenticator 2FA is now active on your account.')
+      await loadSecurityPosture()
+    } catch (err: any) {
+      let msg = err?.message ?? 'Invalid 2FA verification code'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      showSecurityToast(msg, 'error')
+    } finally {
+      setIsVerifying2fa(false)
+    }
+  }
+
+  async function handleDisable2fa() {
+    const code = totpDisableCode.trim()
+    if (!code) {
+      showSecurityToast('Enter your current 6-digit authenticator code to disable 2FA.', 'error')
+      return
+    }
+    setIsDisabling2fa(true)
+    try {
+      await sdk.client.post('/api/v1/security/2fa/disable', { code, totpCode: code })
+      setTotpDisableCode('')
+      showSecurityToast('Authenticator 2FA has been disabled.')
+      await loadSecurityPosture()
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to disable 2FA'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      showSecurityToast(msg, 'error')
+    } finally {
+      setIsDisabling2fa(false)
+    }
+  }
+
+  async function handleRevokeAllSessions() {
+    setIsRevokingSessions(true)
+    try {
+      await sdk.client.post('/api/v1/security/revoke-all-sessions', {})
+      showSecurityToast('All active sessions have been revoked across all devices. Sign in again to continue.')
+      setStatus('Signed out all devices — every active JWT has been invalidated.')
+    } catch (err: any) {
+      let msg = err?.message ?? 'Failed to revoke sessions'
+      try { msg = JSON.parse(msg)?.message || msg } catch { /* keep raw */ }
+      showSecurityToast(msg, 'error')
+    } finally {
+      setIsRevokingSessions(false)
+    }
+  }
 
   async function handleCreatePersonalKey() {
     setIsCreatingPersonalKey(true)
@@ -1943,6 +2184,304 @@ export default function ConfigPage() {
   -d '{"model":"openagents-auto","messages":[{"role":"user","content":"What do you know about my current projects?"}]}'`}</pre>
             </div>
           )}
+        </div>
+      </section>
+
+      {/* Security Center — 2FA, Sessions & AI Firewall */}
+      <section className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/60 p-5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-emerald-600" />
+              <h2 className="text-base font-semibold text-slate-900">Security Center — 2FA, Sessions &amp; AI Firewall</h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Protect your account with TOTP two-factor authentication, verify tamper-evident audit logs, and guard outgoing prompts.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                securityPosture.score >= 80
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : securityPosture.score >= 50
+                    ? 'border-amber-200 bg-amber-50 text-amber-700'
+                    : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {isLoadingSecurity ? 'Score: …' : `Security Score: ${securityPosture.score}/100`}
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleVerifyAuditChain()}
+              disabled={isVerifyingChain}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
+                securityPosture.auditChainVerified === true
+                  ? 'border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
+                  : securityPosture.auditChainVerified === false
+                    ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {isVerifyingChain ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : securityPosture.auditChainVerified === true ? (
+                <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+              ) : securityPosture.auditChainVerified === false ? (
+                <ShieldAlert className="h-3 w-3 text-red-600" />
+              ) : (
+                <ShieldCheck className="h-3 w-3 text-slate-500" />
+              )}
+              {isVerifyingChain
+                ? 'Verifying...'
+                : securityPosture.auditChainVerified === true
+                  ? 'Verified'
+                  : 'Verify Chain'}
+            </button>
+          </div>
+        </div>
+
+        {securityToast && (
+          <div
+            className={`mt-3 rounded-xl border px-3 py-2 text-xs font-medium ${
+              securityToast.kind === 'error'
+                ? 'border-red-200 bg-red-50 text-red-700'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            {securityToast.text}
+          </div>
+        )}
+
+        {/* AI Firewall Toggles */}
+        <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-800">Secret &amp; PII Redaction Firewall</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Auto-redacts API keys, private keys, and JWTs before prompts leave OpenAgents.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={securityPosture.secretRedaction}
+              disabled={isUpdatingPolicy === 'secretRedaction'}
+              onClick={() => void handleToggleSecurityPolicy('secretRedaction')}
+              className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
+                securityPosture.secretRedaction ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  securityPosture.secretRedaction ? 'translate-x-4' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-800">Prompt-Injection Guard</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Flags untrusted injection attempts in web/file inputs before execution.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={securityPosture.promptInjectionGuard}
+              disabled={isUpdatingPolicy === 'promptInjectionGuard'}
+              onClick={() => void handleToggleSecurityPolicy('promptInjectionGuard')}
+              className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
+                securityPosture.promptInjectionGuard ? 'bg-emerald-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  securityPosture.promptInjectionGuard ? 'translate-x-4' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* Authenticator 2FA (TOTP) */}
+        <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-slate-600" />
+              <div>
+                <p className="text-xs font-semibold text-slate-800">Authenticator 2FA (TOTP)</p>
+                <p className="text-[11px] text-slate-500">
+                  Require a 6-digit code from Google Authenticator, 1Password, or Authy at sign-in.
+                </p>
+              </div>
+            </div>
+            {securityPosture.totpEnabled ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <CheckCircle2 className="h-3 w-3" />
+                2FA Active
+              </span>
+            ) : !twoFaSetup ? (
+              <button
+                type="button"
+                onClick={() => void handleStart2faSetup()}
+                disabled={isStarting2fa}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {isStarting2fa ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                {isStarting2fa ? 'Starting...' : 'Enable 2FA'}
+              </button>
+            ) : null}
+          </div>
+
+          {!securityPosture.totpEnabled && twoFaSetup && (
+            <div className="mt-3 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-emerald-900">
+                  Add this secret to your authenticator app, then enter the 6-digit code below:
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTwoFaSetup(null)}
+                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {twoFaSetup.secret && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-slate-600">Base32 Secret:</span>
+                  <code className="flex-1 break-all rounded-lg border border-emerald-200 bg-white px-2.5 py-1 font-mono text-xs text-slate-900">
+                    {twoFaSetup.secret}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => copySecurityText('secret', twoFaSetup.secret)}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {copiedSecurityField === 'secret' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {copiedSecurityField === 'secret' ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              )}
+
+              {twoFaSetup.otpauthUrl && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-slate-600">otpauth URI:</span>
+                  <code className="flex-1 break-all rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700">
+                    {twoFaSetup.otpauthUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => copySecurityText('uri', twoFaSetup.otpauthUrl)}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {copiedSecurityField === 'uri' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {copiedSecurityField === 'uri' ? 'Copied' : 'Copy URI'}
+                  </button>
+                </div>
+              )}
+
+              {twoFaSetup.backupCodes.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      Backup Codes (save these somewhere safe):
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copySecurityText('backup', twoFaSetup.backupCodes.join('\n'))}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+                    >
+                      {copiedSecurityField === 'backup' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {copiedSecurityField === 'backup' ? 'Copied codes' : 'Copy all'}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {twoFaSetup.backupCodes.map((code) => (
+                      <code
+                        key={code}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-center font-mono text-[11px] text-slate-800"
+                      >
+                        {code}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={8}
+                  value={totpVerifyCode}
+                  onChange={(e) => setTotpVerifyCode(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !isVerifying2fa) void handleConfirm2fa() }}
+                  placeholder="6-digit code"
+                  className="h-9 w-36 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs tracking-widest text-slate-800 outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleConfirm2fa()}
+                  disabled={isVerifying2fa || !totpVerifyCode.trim()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {isVerifying2fa ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                  {isVerifying2fa ? 'Verifying...' : 'Confirm & Activate 2FA'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {securityPosture.totpEnabled && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={12}
+                value={totpDisableCode}
+                onChange={(e) => setTotpDisableCode(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !isDisabling2fa) void handleDisable2fa() }}
+                placeholder="6-digit code to disable"
+                className="h-8 w-44 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-800 outline-none focus:border-red-300 focus:ring-2 focus:ring-red-100"
+              />
+              <button
+                type="button"
+                onClick={() => void handleDisable2fa()}
+                disabled={isDisabling2fa || !totpDisableCode.trim()}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"
+              >
+                {isDisabling2fa ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                {isDisabling2fa ? 'Disabling...' : 'Disable 2FA'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Sign Out All Devices */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+          <div>
+            <p className="text-xs font-semibold text-slate-800">Active Sessions</p>
+            <p className="text-[11px] text-slate-500">
+              Immediately invalidate every active JWT and refresh token across all browsers and devices.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRevokeAllSessions()}
+            disabled={isRevokingSessions}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"
+          >
+            {isRevokingSessions ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogOut className="h-3.5 w-3.5" />}
+            {isRevokingSessions ? 'Signing out...' : 'Sign Out All Devices'}
+          </button>
         </div>
       </section>
 

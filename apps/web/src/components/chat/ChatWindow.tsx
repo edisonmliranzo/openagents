@@ -569,6 +569,10 @@ export function ChatWindow({
       { id: 'task', label: '/task', description: 'Create a new task directly from chat', icon: <LayoutList size={14} />, template: '/task ' },
       { id: 'remember', label: '/remember', description: 'Save a fact to your long-term memory', icon: <Sparkles size={14} />, template: '/remember ' },
       { id: 'briefing', label: '/briefing', description: 'Generate your daily briefing now', icon: <Command size={14} />, template: '/briefing' },
+      { id: 'sec-review', label: '/sec-review', description: 'Defensive AppSec review (OWASP Top 10, auth/IDOR, injection, SSRF, patches)', icon: <ShieldCheck size={14} />, template: '/sec-review ' },
+      { id: 'soc-triage', label: '/soc-triage', description: 'Defensive SOC triage (severity, IOCs, MITRE ATT&CK, containment)', icon: <ShieldCheck size={14} />, template: '/soc-triage ' },
+      { id: 'phish-check', label: '/phish-check', description: 'Defensive phishing analysis (SPF/DKIM/DMARC, spoofed domains, verdict)', icon: <ShieldCheck size={14} />, template: '/phish-check ' },
+      { id: 'ir-playbook', label: '/ir-playbook', description: 'Incident Response playbook (Containment, Eradication, Recovery, Post-Mortem)', icon: <ShieldCheck size={14} />, template: '/ir-playbook ' },
     ],
     [],
   )
@@ -1322,6 +1326,7 @@ export function ChatWindow({
 
     let forcedWebSearch = false
     let forcedCouncil = false
+    let isDefensiveSecCommand = false
     let effectiveDisplayContent = displayContent
     if (parsed && (parsed.id === 'search' || parsed.id === 'council')) {
       if (!parsed.arg) {
@@ -1331,6 +1336,33 @@ export function ChatWindow({
       if (parsed.id === 'search') forcedWebSearch = true
       if (parsed.id === 'council') forcedCouncil = true
       effectiveDisplayContent = parsed.arg
+    }
+
+    // Defensive Cybersecurity Slash Commands
+    if (parsed && ['sec-review', 'soc-triage', 'phish-check', 'ir-playbook'].includes(parsed.id)) {
+      const usageMap: Record<string, string> = {
+        'sec-review': 'Usage: /sec-review <code or description>',
+        'soc-triage': 'Usage: /soc-triage <alert or logs>',
+        'phish-check': 'Usage: /phish-check <email/headers/url>',
+        'ir-playbook': 'Usage: /ir-playbook <incident>',
+      }
+      if (!parsed.arg && attachedFiles.length === 0) {
+        showComposerToast(usageMap[parsed.id], 'error')
+        return
+      }
+      const subject = parsed.arg || '(see attached file)'
+      const promptPrefixes: Record<string, string> = {
+        'sec-review':
+          'Perform a structured defensive Application Security (AppSec) review of the following code or architecture. Check for OWASP Top 10 risks, authentication/authorization flaws & IDOR, injection vectors (SQLi, XSS, command, template), SSRF, hardcoded secrets/credentials, and misconfigurations. Prioritize findings by severity and provide concrete patch recommendations with secure code examples:\n\n',
+        'soc-triage':
+          'Perform a defensive SOC Analyst alert triage on the following alert or logs. Provide: (1) Severity & confidence rating, (2) Extracted Indicators of Compromise (IOCs), (3) Relevant MITRE ATT&CK tactics & techniques, (4) Immediate containment actions, and (5) Verification & follow-up log-hunting steps:\n\n',
+        'phish-check':
+          'Perform a defensive phishing and social-engineering analysis of the following email, headers, or URL. Evaluate SPF/DKIM/DMARC alignment, spoofed or lookalike domains, suspicious links/attachments, urgency or credential-harvesting indicators, and conclude with a clear risk verdict and safe user/remediation guidance:\n\n',
+        'ir-playbook':
+          'Generate a structured defensive Incident Response (IR) playbook for the following incident. Organize actionable steps across: (1) Containment (short-term & long-term), (2) Eradication, (3) Recovery & validation, (4) Evidence Preservation & chain-of-custody, and (5) Post-Mortem & hardening recommendations:\n\n',
+      }
+      effectiveDisplayContent = `${promptPrefixes[parsed.id]}${subject}`
+      isDefensiveSecCommand = true
     }
 
     // @all 4-Agent Roundtable shortcut inline in chat
@@ -1424,7 +1456,7 @@ export function ChatWindow({
 
     const fileBlocks = files.map(buildFileBlock).join('\n\n')
     const userText = effectiveDisplayContent || '(see attached file)'
-    const expanded = forcedWebSearch || forcedCouncil ? userText : expandSlashCommand(userText)
+    const expanded = forcedWebSearch || forcedCouncil || isDefensiveSecCommand ? userText : expandSlashCommand(userText)
     const pinned = buildPinnedContextBlock(pinnedItems)
 
     const contextPrefix = fileBlocks ? `${fileBlocks}\n\n` : ''
@@ -1516,7 +1548,7 @@ export function ChatWindow({
   function handleInputChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const val = e.target.value
     setInput(val)
-    const slashMatch = val.match(/^(\/[a-z]*)$/)
+    const slashMatch = val.match(/^(\/[a-z-]*)$/)
     if (slashMatch) {
       setSlashQuery(slashMatch[1])
       setMentionQuery(null)
@@ -2222,7 +2254,7 @@ export function ChatWindow({
               {input.startsWith('/') && (
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 bg-slate-50/70 px-4 py-1.5 text-[11px] text-slate-500 dark:border-[#2d3347] dark:bg-[#141824]/80 dark:text-slate-400">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Slash:</span>
-                  {['/search ', '/council ', '/task ', '/remember ', '/briefing'].map((cmd) => (
+                  {['/search ', '/council ', '/task ', '/remember ', '/briefing', '/sec-review ', '/soc-triage ', '/phish-check ', '/ir-playbook '].map((cmd) => (
                     <button
                       key={cmd}
                       type="button"
@@ -2479,7 +2511,7 @@ export function ChatWindow({
               {input.startsWith('/') && (
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 bg-slate-50/70 px-3.5 py-1.5 text-[11px] text-slate-500 dark:border-[#2d3347] dark:bg-[#141824]/80 dark:text-slate-400">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Slash:</span>
-                  {['/search ', '/council ', '/task ', '/remember ', '/briefing'].map((cmd) => (
+                  {['/search ', '/council ', '/task ', '/remember ', '/briefing', '/sec-review ', '/soc-triage ', '/phish-check ', '/ir-playbook '].map((cmd) => (
                     <button
                       key={cmd}
                       type="button"

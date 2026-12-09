@@ -8,7 +8,7 @@ import { sdk } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import { openArtifact } from '@/stores/canvas'
 import type { DataLineageRecord, Message, MessageArtifact, MessageMeta } from '@openagents/shared'
-import { Brain, Check, ChevronDown, ChevronRight, Columns, Copy, ExternalLink, FileText, Film, Globe, ImageIcon, Link2, Music4, Pencil, RotateCcw, ThumbsDown, ThumbsUp, Wrench, X } from 'lucide-react'
+import { Brain, Check, ChevronDown, ChevronRight, Columns, Copy, ExternalLink, FileText, Film, Globe, ImageIcon, Link2, Music4, Pencil, RotateCcw, ShieldAlert, ShieldCheck, ThumbsDown, ThumbsUp, Wrench, X } from 'lucide-react'
 import { BranchButton } from '@/components/branch-button'
 import { GenerativeUIWidget } from './GenerativeUIWidget'
 import { MessageFeedbackRow } from './MessageFeedbackRow'
@@ -757,7 +757,9 @@ export function MessageBubble({
           const memoriesUsed = Array.isArray(rawMeta?.memoriesUsed) ? rawMeta.memoriesUsed : []
           const citations = Array.isArray(rawMeta?.citations) ? rawMeta.citations : []
           const council = rawMeta?.council && typeof rawMeta.council === 'object' ? rawMeta.council : null
-          if (!memoriesUsed.length && !citations.length && !council) return null
+          const redactedSecrets = typeof rawMeta?.redactedSecrets === 'number' ? rawMeta.redactedSecrets : 0
+          const injectionFlagged = Boolean(rawMeta?.injectionFlagged)
+          if (!memoriesUsed.length && !citations.length && !council && redactedSecrets <= 0 && !injectionFlagged) return null
           return (
             <div className="mt-2 space-y-2 px-1">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -767,6 +769,24 @@ export function MessageBubble({
                     className="inline-flex items-center gap-1 rounded-full border border-indigo-200/80 bg-indigo-50/70 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
                   >
                     Used {memoriesUsed.length} {memoriesUsed.length === 1 ? 'memory' : 'memories'}
+                  </span>
+                )}
+                {redactedSecrets > 0 && (
+                  <span
+                    title="AI Firewall automatically redacted sensitive secrets before sending this prompt."
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                  >
+                    <ShieldCheck size={11} className="shrink-0" />
+                    Shield: Redacted {redactedSecrets} {redactedSecrets === 1 ? 'secret' : 'secrets'}
+                  </span>
+                )}
+                {injectionFlagged && (
+                  <span
+                    title="Prompt-Injection Guard flagged untrusted injection patterns in the input."
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                  >
+                    <ShieldAlert size={11} className="shrink-0" />
+                    Injection pattern flagged
                   </span>
                 )}
                 {council && (
