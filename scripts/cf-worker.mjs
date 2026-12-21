@@ -22,6 +22,7 @@ import {
   getUserSecurityPolicy,
   logSecurityEvent,
 } from './worker-security.mjs'
+import { handleNocaRoutes } from './worker-noca.mjs'
 
 // Upstream proxying is disabled unless env.UPSTREAM_API_URL (or legacy env.API_TUNNEL_URL) is set.
 
@@ -1978,6 +1979,8 @@ export default {
         if (papiRes) return papiRes
         const secRes = await handleSecurityRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (secRes) return secRes
+        const nocaRes = await handleNocaRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
+        if (nocaRes) return nocaRes
 
         if ((path === '/api/v1/auth/me' || path === '/api/v1/users/me') && method === 'GET') {
           return jsonResponse(user, 200, origin)
@@ -3637,7 +3640,7 @@ export default {
         if (path.startsWith('/api/v1/handoffs/active/')) {
           return jsonResponse(null, 200, origin)
         }
-        if (path === '/api/v1/handoffs' || path === '/api/v1/approvals' || path === '/api/v1/notifications') {
+        if (path === '/api/v1/handoffs' || path === '/api/v1/notifications') {
           return jsonResponse([], 200, origin)
         }
 
