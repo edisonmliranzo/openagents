@@ -106,7 +106,9 @@ export type ModelRole = 'chat' | 'artifact' | 'scheduled' | 'subagent' | 'backgr
 export const LLM_MODEL_OPTIONS = {
   apisrouter: APISROUTER_MODEL_IDS_BY_PRICE,
   anthropic: [
-    // Claude 5.5 & 5 — latest generation
+    // Claude 5.6, 5.5 & 5 — latest generation
+    'claude-sonnet-5.6',
+    'claude-opus-5.6',
     'claude-sonnet-5.5',
     'claude-opus-5.5',
     'claude-haiku-5.5',
@@ -119,7 +121,9 @@ export const LLM_MODEL_OPTIONS = {
     'claude-opus-4-1',
   ],
   openai: [
-    // GPT-6.1 & GPT-6 family
+    // GPT-6.3, 6.2 Cyber, 6.1 & 6 family
+    'gpt-6.3-astra',
+    'gpt-6.2-cyber',
     'gpt-6.1-sol-pro',
     'gpt-6.1-terra-pro',
     'gpt-6-luna-pro',
@@ -139,7 +143,9 @@ export const LLM_MODEL_OPTIONS = {
     'gpt-4.1-mini',
   ],
   google: [
-    // Gemini 4 & 3.8 — current flagship
+    // Gemini Helium, 4 & 3.8 — current flagship
+    'gemini-helium',
+    'gemini-nano-banana-3',
     'gemini-4-argon',
     'gemini-3.8-flash',
     'gemini-3.7-flash',
@@ -208,6 +214,8 @@ export const LLM_MODEL_OPTIONS = {
     'llama-3.1-8b-instant',
   ],
   mistral: [
+    'mistral-5-flash',
+    'mistral-5-nano',
     'mistral-large-4-0',
     'devstral-2512',
     'mistral-medium-3-5',
@@ -219,6 +227,7 @@ export const LLM_MODEL_OPTIONS = {
     'codestral-latest',
   ],
   deepseek: [
+    'deepseek-v4.1-flash-1214',
     'deepseek-v4.1-flash',
     'deepseek-v4-pro-0813',
     'deepseek-v4.1-flash-1017',
@@ -241,6 +250,23 @@ export const LLM_MODEL_OPTIONS = {
     'grok-3',
   ],
   openrouter: [
+    'openrouter/free',
+    'prime-intellect/intellect-4:free',
+    'recursive/flint-v1.1:free',
+    'z-ai/glm-5.3:free',
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'google/gemma-4-31b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'nvidia/nemotron-3.5-lightning:free',
+    'anthropic/claude-sonnet-5.6',
+    'anthropic/claude-opus-5.6',
+    'openai/gpt-6.3-astra',
+    'openai/gpt-6.2-cyber',
+    'google/gemini-helium',
+    'deepseek/deepseek-v4.1-flash-1214',
+    'mistralai/mistral-5-flash',
+    'meta/muse-glimmer-1.5',
+    'tencent/hy4.1-flash',
     'anthropic/claude-sonnet-5.5',
     'anthropic/claude-opus-5.5',
     'openai/gpt-6.1-sol-pro',
@@ -266,7 +292,8 @@ export const LLM_MODEL_OPTIONS = {
     'default',
   ],
   meta: [
-    // Meta Model API (https://dev.meta.ai) — Muse Spark, OpenAI-compatible
+    // Meta Model API (https://dev.meta.ai) — Muse Glimmer & Spark, OpenAI-compatible
+    'muse-glimmer-1.5',
     'muse-spark-1.3',
     'muse-ember-1.0',
     'muse-spark-1.2',

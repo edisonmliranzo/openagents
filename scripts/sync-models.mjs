@@ -23,6 +23,17 @@ const ENDPOINT = process.env.MODELS_ENDPOINT || 'https://apisrouter.dev/v1/model
 
 /** Models shown first in the picker (order preserved). */
 const FEATURED = [
+  'openrouter/free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'baidu/ernie-5.5-flash-preview:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'particle-ai/particle-1:free',
+  'recursive/flint-v1.0:free',
+  'liquid/lfm-3-1.7b:free',
   'claude-sonnet-5.5',
   'claude-opus-5.5',
   'gpt-6.1-sol-pro',
