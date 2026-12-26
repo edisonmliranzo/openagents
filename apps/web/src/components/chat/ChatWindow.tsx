@@ -20,6 +20,7 @@ import {
   getAssistantModeDefinition,
   type AssistantMode,
 } from './assistantModes'
+import { McpPresetPopover } from './McpPresetPopover'
 import { MessageBubble } from './MessageBubble'
 import {
   buildOperatorCommandHelpText,
@@ -2303,12 +2304,7 @@ export function ChatWindow({
                       <ChevronDown size={10} className={clsx('transition-transform', mcpDropdownOpen ? 'rotate-180' : '')} />
                     </button>
 
-                    {mcpDropdownOpen && (
-                      <div className="absolute left-0 bottom-full z-50 mb-2 w-[min(14rem,calc(100vw-2rem))] overflow-hidden rounded-[14px] border border-[#e4e7ec] bg-white p-3 shadow-lg dark:border-[#2d3347] dark:bg-[#1a1f2e]">
-                        <p className="text-[11px] font-semibold text-[#10b981] mb-2">Model Context Protocol</p>
-                        <p className="text-[11px] text-[#667085] dark:text-[#a1a1aa]">Connect MCP tool servers (filesystem, browser, dev tools) with the OpenAgents desktop app. Cloud chat uses your selected model directly.</p>
-                      </div>
-                    )}
+                    {mcpDropdownOpen && <McpPresetPopover />}
                   </div>
                 </div>
 
@@ -2577,12 +2573,7 @@ export function ChatWindow({
                       <ChevronDown size={10} className={clsx('transition-transform', mcpDropdownOpen ? 'rotate-180' : '')} />
                     </button>
 
-                    {mcpDropdownOpen && (
-                      <div className="absolute left-0 bottom-full z-50 mb-2 w-[min(14rem,calc(100vw-2rem))] overflow-hidden rounded-[14px] border border-[#e4e7ec] bg-white p-3 shadow-lg dark:border-[#2d3347] dark:bg-[#1a1f2e]">
-                        <p className="text-[11px] font-semibold text-[#10b981] mb-2">Model Context Protocol</p>
-                        <p className="text-[11px] text-[#667085] dark:text-[#a1a1aa]">Connect MCP tool servers (filesystem, browser, dev tools) with the OpenAgents desktop app. Cloud chat uses your selected model directly.</p>
-                      </div>
-                    )}
+                    {mcpDropdownOpen && <McpPresetPopover />}
                   </div>
                 </div>
 

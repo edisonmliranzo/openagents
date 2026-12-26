@@ -122,6 +122,10 @@ const BASE_PROFILES = {
 
 const HIGH_RISK_TOOL_RE = /(shell|exec|bash|cmd|powershell|delete|drop|rm|transfer|payment|refund|webhook|secret|credential|deploy|ssh)/i
 const PRIVATE_HOST_RE = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0|\[::1\])/i
+const INVISIBLE_UNICODE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/
+const DESTRUCTIVE_INJECTION_RE = /(rm\s+-rf\s+\/|curl\s+[^\n|]+\|\s*(sh|bash)|wget\s+[^\n|]+\|\s*(sh|bash)|powershell(\.exe)?\s+-(e|enc|encodedcommand)|\bdrop\s+table\b|\bunion\s+select\b)/i
+const PII_SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/
+const PII_CARD_RE = /\b(?:\d{4}[-\s]?){3}\d{4}\b/
 
 let schemaReady = false
 
@@ -427,6 +431,35 @@ export async function evaluateHarnessGuard(env, userId, { toolName, toolInput = 
       decision = 'require_approval'
       riskLevel = 'medium'
       reasons.push('Suspected prompt-injection payload flagged for human approval.')
+    }
+  }
+
+  // llm-guard inspired scanners: invisible unicode smuggling, destructive injection, PII
+  if (INVISIBLE_UNICODE_RE.test(rawInput)) {
+    riskLevel = effective.guardMode === 'strict' ? 'high' : riskLevel === 'high' ? 'high' : 'medium'
+    if (effective.guardMode === 'strict') {
+      decision = 'deny'
+      reasons.push('Blocked hidden/zero-width Unicode characters (smuggling guard).')
+    } else if (decision === 'allow') {
+      decision = 'require_approval'
+      reasons.push('Flagged hidden/zero-width Unicode characters for review.')
+    }
+  }
+
+  if (DESTRUCTIVE_INJECTION_RE.test(rawInput)) {
+    decision = 'deny'
+    riskLevel = 'high'
+    reasons.push('Blocked destructive shell/SQL injection pattern.')
+  }
+
+  if (PII_SSN_RE.test(rawInput) || PII_CARD_RE.test(rawInput)) {
+    riskLevel = 'high'
+    if (effective.guardMode === 'strict') {
+      decision = 'deny'
+      reasons.push('Blocked sensitive PII pattern (SSN or payment card) in strict mode.')
+    } else if (decision === 'allow') {
+      decision = 'require_approval'
+      reasons.push('Flagged potential PII pattern (SSN or payment card) for human approval.')
     }
   }
 
