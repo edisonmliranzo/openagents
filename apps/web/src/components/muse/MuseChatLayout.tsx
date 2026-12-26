@@ -54,9 +54,9 @@ export function MuseChatLayout({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {/* Mobile/tablet right drawer */}
+        {/* Activity slide-over drawer (on demand only, keeps chat clean by default) */}
         {rightOpen && (
-          <div className="fixed inset-0 z-50 xl:hidden">
+          <div className="fixed inset-0 z-50">
             <button
               type="button"
               aria-label="Close activity"
@@ -77,11 +77,6 @@ export function MuseChatLayout({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </div>
-
-      {/* Right floating activity card (desktop) */}
-      <aside className="oa-float-card hidden w-[300px] shrink-0 flex-col overflow-hidden xl:flex">
-        <MuseActivityPanel />
-      </aside>
     </div>
   )
 }

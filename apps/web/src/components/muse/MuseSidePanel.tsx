@@ -3,14 +3,8 @@
 import { useMemo, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Activity,
-  FileText,
-  FlaskConical,
-  History,
-  LifeBuoy,
-  ListChecks,
-  Mic,
   PenSquare,
+  Plus,
   Search,
   Settings,
   ShieldAlert,
@@ -19,7 +13,6 @@ import {
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useChatStore } from '@/stores/chat'
-import { LABS_LINKS, useLabsEnabled } from '@/components/dashboard/labs'
 import { ConversationSearchPanel } from './ConversationSearchPanel'
 
 interface MuseSidePanelProps {
@@ -33,11 +26,8 @@ function formatTitle(title: string | null | undefined, fallback: string) {
 }
 
 const QUICK_MODULES = [
-  { label: 'Settings & Models', href: '/settings/config', icon: Settings, badge: 'APIsRouter', color: 'text-indigo-500' },
-  { label: 'Approvals', href: '/approvals', icon: ShieldAlert, badge: 'Review', color: 'text-orange-500' },
-  { label: 'Voice Settings', href: '/settings/voice', icon: Mic, badge: 'Voice', color: 'text-pink-500' },
-  { label: 'Support', href: '/support', icon: LifeBuoy, badge: 'Help', color: 'text-teal-500' },
-  { label: 'Terms', href: '/terms', icon: FileText, badge: 'Legal', color: 'text-slate-500' },
+  { label: 'Models & Settings', href: '/settings/config', icon: Settings },
+  { label: 'Approvals', href: '/approvals', icon: ShieldAlert },
 ]
 
 export function MuseSidePanel({ onNavigate, onCloseMobile }: MuseSidePanelProps) {
@@ -52,7 +42,6 @@ export function MuseSidePanel({ onNavigate, onCloseMobile }: MuseSidePanelProps)
   const [creating, setCreating] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [clearingAll, setClearingAll] = useState(false)
-  const [labsEnabled, setLabsEnabled] = useLabsEnabled()
 
   const navigate = (href: string) => {
     if (onNavigate) {
@@ -152,61 +141,17 @@ export function MuseSidePanel({ onNavigate, onCloseMobile }: MuseSidePanelProps)
         )}
       </div>
 
-      {/* Quick Navigation */}
-      <div className="px-3 pt-3 pb-2">
-        <p className="px-2 pb-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
-          Workspace
-        </p>
-        <div className="space-y-0.5">
-          {QUICK_MODULES.map((mod) => {
-            const Icon = mod.icon
-            return (
-              <button
-                key={mod.href}
-                type="button"
-                onClick={() => navigate(mod.href)}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[12px] font-medium text-slate-600 transition hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white"
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <Icon size={14} className={mod.color} />
-                  <span className="truncate">{mod.label}</span>
-                </span>
-                <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                  {mod.badge}
-                </span>
-              </button>
-            )
-          })}
-        </div>
+      {/* New Chat Button */}
+      <div className="px-3 pt-3 pb-1">
         <button
           type="button"
-          role="switch"
-          aria-checked={labsEnabled}
-          onClick={() => setLabsEnabled(!labsEnabled)}
-          className="mt-1.5 flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-500 transition hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800/70"
+          onClick={() => void handleNew()}
+          disabled={creating}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-[12.5px] font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
         >
-          <span className="flex items-center gap-2">
-            <FlaskConical size={13} className="text-violet-500" /> Labs (experimental)
-          </span>
-          <span className={clsx('relative inline-flex h-4 w-7 items-center rounded-full transition', labsEnabled ? 'bg-violet-500' : 'bg-slate-300 dark:bg-slate-700')}>
-            <span className={clsx('inline-block h-3 w-3 rounded-full bg-white shadow transition-transform', labsEnabled ? 'translate-x-3.5' : 'translate-x-0.5')} />
-          </span>
+          <Plus size={14} />
+          New Chat
         </button>
-        {labsEnabled && (
-          <div className="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
-            {LABS_LINKS.map((link) => (
-              <button
-                key={link.href}
-                type="button"
-                onClick={() => navigate(link.href)}
-                className="flex w-full items-center gap-2 truncate rounded-xl px-2.5 py-1 text-left text-[11px] text-slate-500 transition hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-white"
-              >
-                <FlaskConical size={11} className="shrink-0 text-violet-400" />
-                <span className="truncate">{link.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Search (expandable) */}
@@ -322,8 +267,24 @@ export function MuseSidePanel({ onNavigate, onCloseMobile }: MuseSidePanelProps)
         </>
       )}
 
-      {/* Bottom bar: settings · search · new chat */}
-      <div className="px-3 pb-3 pt-2 border-t border-slate-200/50 dark:border-slate-800/70">
+      {/* Bottom bar: minimal links + settings · search · new chat */}
+      <div className="px-3 pb-3 pt-2 border-t border-slate-200/50 dark:border-slate-800/70 space-y-2">
+        <div className="flex items-center justify-between gap-1 px-1">
+          {QUICK_MODULES.map((mod) => {
+            const Icon = mod.icon
+            return (
+              <button
+                key={mod.href}
+                type="button"
+                onClick={() => navigate(mod.href)}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <Icon size={13} />
+                <span>{mod.label}</span>
+              </button>
+            )
+          })}
+        </div>
         <div className="flex items-center gap-1 rounded-full border border-slate-200/70 bg-white/80 px-2 py-1 shadow-sm backdrop-blur-xl dark:border-[#2d3347] dark:bg-[#141927]/90">
           <button
             type="button"
