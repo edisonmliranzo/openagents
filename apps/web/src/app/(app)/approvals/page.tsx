@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { sdk } from '@/stores/auth'
 import { useUIStore } from '@/stores/ui'
 import { CheckCircle2, Lock, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { HarnessRuntimePanel } from '@/components/approvals/HarnessRuntimePanel'
 
 type NocaStatus = 'pending' | 'approved' | 'denied' | 'executed' | 'uncertain' | 'failed'
 
@@ -367,6 +368,8 @@ export default function ApprovalsPage() {
           </ul>
         )}
       </section>
+
+      <HarnessRuntimePanel />
     </div>
   )
 }

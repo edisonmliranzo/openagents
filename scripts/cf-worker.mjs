@@ -23,6 +23,7 @@ import {
   logSecurityEvent,
 } from './worker-security.mjs'
 import { handleNocaRoutes } from './worker-noca.mjs'
+import { handleHarnessRoutes } from './worker-harness.mjs'
 
 // Upstream proxying is disabled unless env.UPSTREAM_API_URL (or legacy env.API_TUNNEL_URL) is set.
 
@@ -2007,6 +2008,8 @@ export default {
         if (secRes) return secRes
         const nocaRes = await handleNocaRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
         if (nocaRes) return nocaRes
+        const harnessRes = await handleHarnessRoutes({ request, env, url, path, method, origin, user, h: mediaHelpers() })
+        if (harnessRes) return harnessRes
 
         if ((path === '/api/v1/auth/me' || path === '/api/v1/users/me') && method === 'GET') {
           return jsonResponse(user, 200, origin)
