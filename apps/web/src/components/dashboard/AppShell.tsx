@@ -604,15 +604,6 @@ export function AppShell({ children }: AppShellProps) {
                     </span>
                   </div>
 
-                  <Link
-                    href="/phone"
-                    className="inline-flex h-9 items-center gap-2 rounded-full border border-rose-500/30 bg-gradient-to-r from-rose-500/15 to-amber-500/15 px-3 text-xs font-semibold text-rose-600 transition hover:border-rose-500/50 hover:brightness-105 dark:text-rose-300"
-                    title="Start a Live Voice Call with your Expressive Avatar"
-                  >
-                    <LiveAvatar personaId="nova" emotion="happy" size={20} showRings={false} />
-                    <span className="hidden sm:inline">Voice Call</span>
-                  </Link>
-
                   <button
                     type="button"
                     onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
