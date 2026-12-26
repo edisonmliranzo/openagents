@@ -391,7 +391,7 @@ export async function spillIfLarge(env, userId, { content, title, toolName, conv
   }
 }
 
-export async function evaluateHarnessGuard(env, userId, { toolName, toolInput = {}, profileName = 'base', conversationId = null }) {
+export async function evaluateHarnessGuard(env, userId, { toolName, toolInput = {}, profileName = 'base', conversationId = null, h = null }) {
   await ensureHarnessSchema(env)
   const { effective } = await resolveEffectiveProfile(env, userId, profileName)
   const cleanTool = String(toolName || '').trim()
@@ -486,13 +486,16 @@ export async function evaluateHarnessGuard(env, userId, { toolName, toolInput = 
     .bind(id, userId, conversationId || null, effective.name, cleanTool, decision, riskLevel, JSON.stringify(reasons), secretCheck.text.slice(0, 300), now)
     .run()
 
-  if (decision === 'deny') {
-    await logSecurityEvent(env, {
+  if (decision === 'deny' && h) {
+    await logSecurityEvent(
+      env,
+      h,
       userId,
-      eventType: 'harness_guard_denied',
-      severity: 'warn',
-      detail: `tool=${cleanTool} profile=${effective.name} reasons=${reasons.join(' | ')}`,
-    }).catch(() => {})
+      'harness_guard_denied',
+      'warn',
+      `tool=${cleanTool} profile=${effective.name} reasons=${reasons.join(' | ')}`,
+      { toolName: cleanTool, profileName: effective.name },
+    ).catch(() => {})
   }
 
   return {
@@ -605,6 +608,7 @@ export async function handleHarnessRoutes({ request, env, url, path, method, ori
         toolInput: body.toolInput || {},
         profileName: body.profileName || 'base',
         conversationId: body.conversationId || null,
+        h,
       })
       return jsonResponse(result, result.decision === 'deny' ? 403 : 200, origin)
     }

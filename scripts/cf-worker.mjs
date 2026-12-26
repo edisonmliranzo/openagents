@@ -3427,7 +3427,7 @@ export default {
                 }
               }
               if (secPolicy.injectionGuard) {
-                const scanTarget = `${content}\n${systemContent.slice(-4000)}`
+                const scanTarget = `${userContent}\n${systemContent.slice(-4000)}`
                 const inj = scanPromptInjection(scanTarget)
                 if (inj.flagged) {
                   chatMeta.injectionFlagged = true
@@ -3589,6 +3589,7 @@ export default {
               })
               await sendSse('done', { conversationId: convId })
             } catch (err) {
+              console.error('[chat stream error]', err?.message || err)
               const message = 'Veda could not reach the AI provider. Please check your connection and try again.'
               await sendSse('error', { message })
             } finally {
