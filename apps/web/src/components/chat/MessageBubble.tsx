@@ -908,6 +908,23 @@ export function MessageBubble({
               Open in Canvas
             </button>
           )}
+          {visible && (
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.localStorage.setItem('openagents:compare_seed', visible.slice(0, 4000))
+                } catch {
+                  // ignore
+                }
+                window.location.href = '/compare'
+              }}
+              className="rounded-full px-2 py-0.5 transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent-strong)]"
+              title="Compare this answer with another model"
+            >
+              Compare
+            </button>
+          )}
           {codeBlocks.length > 0 && (
             <button
               type="button"

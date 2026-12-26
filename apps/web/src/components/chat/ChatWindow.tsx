@@ -21,6 +21,8 @@ import {
   type AssistantMode,
 } from './assistantModes'
 import { McpPresetPopover } from './McpPresetPopover'
+import { ProfileModePill } from './ProfileModePill'
+import { DailyBriefBanner } from './DailyBriefBanner'
 import { MessageBubble } from './MessageBubble'
 import {
   buildOperatorCommandHelpText,
@@ -2254,7 +2256,7 @@ export function ChatWindow({
               {input.startsWith('/') && (
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 bg-slate-50/70 px-4 py-1.5 text-[11px] text-slate-500 dark:border-[#2d3347] dark:bg-[#141824]/80 dark:text-slate-400">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Slash:</span>
-                  {['/search ', '/council ', '/task ', '/remember ', '/briefing', '/sec-review ', '/soc-triage ', '/phish-check ', '/ir-playbook '].map((cmd) => (
+                  {['/search ', '/council ', '/task ', '/remember ', '/watch ', '/remind ', '/briefing', '/sec-review ', '/soc-triage ', '/phish-check ', '/ir-playbook '].map((cmd) => (
                     <button
                       key={cmd}
                       type="button"
@@ -2306,6 +2308,7 @@ export function ChatWindow({
 
                     {mcpDropdownOpen && <McpPresetPopover />}
                   </div>
+                  <ProfileModePill />
                 </div>
 
                 {/* Right: send button */}
@@ -2323,63 +2326,26 @@ export function ChatWindow({
               </div>
             </div>
 
-            {/* 4 Specialist Quick-Dispatch Cards */}
-            <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {/* Quiet Muse-style daily brief + suggestion chips */}
+            <div className="mt-4">
+              <DailyBriefBanner onRun={(p) => void handleQuickPrompt(p)} />
+              <div className="flex flex-wrap items-center justify-center gap-2">
               {[
-                {
-                  agent: '@Forge',
-                  role: 'Coder & Architect',
-                  badgeClass: 'from-rose-500 to-orange-500',
-                  title: 'Design a Feature End-to-End',
-                  prompt: 'Delegate to @Forge: Help me design a new feature for my product. Ask me 3 quick questions, then give me the data model, API endpoints, and a step-by-step build plan.',
-                },
-                {
-                  agent: '@Scout',
-                  role: 'Deep Researcher',
-                  badgeClass: 'from-cyan-500 to-blue-600',
-                  title: 'Run Deep Web & Tech Research',
-                  prompt: 'Delegate to @Scout: Research the current state-of-the-art in autonomous coding agents and MCP tool architectures, and give me a structured summary.',
-                },
-                {
-                  agent: '@Sentinel',
-                  role: 'Writer & Editor',
-                  badgeClass: 'from-emerald-500 to-teal-600',
-                  title: 'Draft a Viral X Post',
-                  prompt: 'Delegate to @Sentinel: Write 3 punchy X posts announcing my product launch, each under 280 characters, with a strong hook and a clear call to action.',
-                },
-                {
-                  agent: '@Atlas',
-                  role: 'Chief of Staff',
-                  badgeClass: 'from-amber-500 to-rose-500',
-                  title: 'Decompose Goal into Milestones',
-                  prompt: 'Delegate to @Atlas: Turn my biggest goal this month into an actionable 7-day plan with daily milestones and a way to check progress.',
-                },
-              ].map((card) => (
+                { label: 'Plan my day', prompt: 'Help me plan my top 3 priorities for today. Keep it crisp and actionable.' },
+                { label: 'Write or edit something', prompt: 'Help me draft a clear, natural message. Ask me who it is for and the goal.' },
+                { label: 'Research a topic', prompt: 'Give me a concise, well-structured summary on a topic I am about to share.' },
+                { label: 'Build a feature', prompt: 'Help me design a simple, clean solution for a coding task I will describe next.' },
+              ].map((chip) => (
                 <button
-                  key={card.agent}
+                  key={chip.label}
                   type="button"
-                  onClick={() => {
-                    onAssistantModeChange('autopilot')
-                    void handleQuickPrompt(card.prompt)
-                  }}
-                  className="oa-suggestion group flex flex-col justify-between p-3.5 text-left"
+                  onClick={() => void handleQuickPrompt(chip.prompt)}
+                  className="rounded-full border border-slate-200/80 bg-white/80 px-3.5 py-1.5 text-[12px] font-medium text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-white hover:text-slate-900 dark:border-[#2d3347] dark:bg-[#1a1f2e]/80 dark:text-slate-300 dark:hover:bg-[#23293c] dark:hover:text-white"
                 >
-                  <div className="flex items-center justify-between gap-2 w-full">
-                    <span className={`inline-flex items-center rounded-lg bg-gradient-to-r ${card.badgeClass} px-2 py-0.5 text-[10px] font-black text-white`}>
-                      {card.agent}
-                    </span>
-                    <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                      {card.role} →
-                    </span>
-                  </div>
-                  <p className="mt-2 text-xs font-bold text-slate-800 group-hover:text-rose-600 dark:text-slate-100 dark:group-hover:text-rose-400">
-                    {card.title}
-                  </p>
-                  <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
-                    {card.prompt}
-                  </p>
+                  {chip.label}
                 </button>
               ))}
+              </div>
             </div>
           </div>
         </div>
@@ -2505,7 +2471,7 @@ export function ChatWindow({
               {input.startsWith('/') && (
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/60 bg-slate-50/70 px-3.5 py-1.5 text-[11px] text-slate-500 dark:border-[#2d3347] dark:bg-[#141824]/80 dark:text-slate-400">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Slash:</span>
-                  {['/search ', '/council ', '/task ', '/remember ', '/briefing', '/sec-review ', '/soc-triage ', '/phish-check ', '/ir-playbook '].map((cmd) => (
+                  {['/search ', '/council ', '/task ', '/remember ', '/watch ', '/remind ', '/briefing', '/sec-review ', '/soc-triage ', '/phish-check ', '/ir-playbook '].map((cmd) => (
                     <button
                       key={cmd}
                       type="button"
@@ -2575,6 +2541,7 @@ export function ChatWindow({
 
                     {mcpDropdownOpen && <McpPresetPopover />}
                   </div>
+                  <ProfileModePill />
                 </div>
 
                 {/* Right: send button */}

@@ -3455,6 +3455,25 @@ export default {
               // allow-listed models in order (free models first, cheap paid fallback).
               // BYOK users rotate through their own keys with their chosen model.
               const platformMode = trialMode || creditMode
+              const rawPreferred = String(preferredModel || '').trim().toLowerCase()
+              const wantAutoRoute = !rawPreferred || rawPreferred === 'auto' || rawPreferred === 'openagents/auto'
+              if (wantAutoRoute && activeProvider === 'apisrouter') {
+                const lowerPrompt = String(userContent || '').toLowerCase()
+                if (!platformMode && /(code|bug|refactor|typescript|python|react|sql|api|deploy|debug|architect)/.test(lowerPrompt)) {
+                  preferredModel = 'claude-sonnet-5.6'
+                  chatMeta.routeReason = 'coding'
+                } else if (!platformMode && /(security|vuln|audit|phish|exploit|cve|soc|firewall|incident)/.test(lowerPrompt)) {
+                  preferredModel = 'gpt-6.2-cyber'
+                  chatMeta.routeReason = 'security'
+                } else if (!platformMode && (userContent.length > 900 || /(research|analyze|compare|summarize|deep dive|report)/.test(lowerPrompt))) {
+                  preferredModel = 'gemini-helium'
+                  chatMeta.routeReason = 'analysis'
+                } else {
+                  preferredModel = 'nvidia/nemotron-3-ultra-550b-a55b:free'
+                  chatMeta.routeReason = 'fast-free'
+                }
+                chatMeta.routedModel = preferredModel
+              }
               const isUserFreeModel = !platformMode && activeProvider === 'apisrouter' && (preferredModel.endsWith(':free') || preferredModel === 'openrouter/free')
               const freeFallbackModels = [
                 'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -3572,6 +3591,28 @@ export default {
                 .bind(agentMsgId, convId, finalContent, chatMetaJson, completedAt)
                 .run()
               await saveObviousFacts(user.id, userContent, `conversation:${convId}`).catch(() => {})
+              // Quiet auto-compaction for long threads (keeps context sharp without extra UI)
+              if (Array.isArray(history) && history.length >= 24 && history.length % 12 === 0) {
+                env.DB.prepare(
+                  `INSERT INTO harness_compactions (id, userId, conversationId, sourceMessageCount, sourceChars, checkpointJson, createdAt)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                )
+                  .bind(
+                    `cmp_${crypto.randomUUID().slice(0, 12)}`,
+                    user.id,
+                    convId,
+                    history.length,
+                    history.reduce((acc, m) => acc + String(m?.content || '').length, 0),
+                    JSON.stringify({
+                      goal: redactSecrets(String(history.find((m) => m.role === 'user')?.content || userContent)).text.slice(0, 240),
+                      summary: `Auto-compacted after ${history.length} messages.`,
+                      lastUserPrompt: redactSecrets(userContent).text.slice(0, 220),
+                    }),
+                    completedAt,
+                  )
+                  .run()
+                  .catch(() => {})
+              }
               await env.DB.prepare(
                 'UPDATE conversations SET lastMessageAt = ?, updatedAt = ? WHERE id = ? AND userId = ?',
               )
