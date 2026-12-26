@@ -199,6 +199,18 @@ export function AppShell({ children }: AppShellProps) {
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? 'v0.1.0'
 
   useEffect(() => {
+    if (hydrated) return
+    if (useAuthStore.persist?.hasHydrated?.()) {
+      useAuthStore.getState().setHydrated(true)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      useAuthStore.getState().setHydrated(true)
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [hydrated])
+
+  useEffect(() => {
     const handleOpenSidebar = () => setIsMobileNavOpen(true)
     window.addEventListener('openagents:open-sidebar', handleOpenSidebar)
     return () => window.removeEventListener('openagents:open-sidebar', handleOpenSidebar)
