@@ -34,7 +34,6 @@ import { SuggestionChips } from './SuggestionChips'
 import { TemplateLauncher } from './TemplateLauncher'
 import { PlanChecklist } from './PlanChecklist'
 import { ResponsePresets } from './ResponsePresets'
-import { WebRtcVoiceControls } from './WebRtcVoiceControls'
 import { OpenAgentsPowerToolbar, SPECIALIST_OPTIONS } from './OpenAgentsPowerSuite'
 import { FrontierEnginesDock } from './FrontierEnginesDock'
 import { storageGet, storageSet } from '@/lib/storage'
@@ -2313,9 +2312,8 @@ export function ChatWindow({
                   </div>
                 </div>
 
-                {/* Right: mic + green send button */}
+                {/* Right: send button */}
                 <div className="flex items-center gap-2">
-                  <WebRtcVoiceControls />
                   <button
                     type="button"
                     onClick={() => void handleSend()}
@@ -2588,9 +2586,8 @@ export function ChatWindow({
                   </div>
                 </div>
 
-                {/* Right: mic + green send button */}
+                {/* Right: send button */}
                 <div className="flex items-center gap-2">
-                  <WebRtcVoiceControls />
                   <button
                     type="button"
                     onClick={() => void handleSend()}
