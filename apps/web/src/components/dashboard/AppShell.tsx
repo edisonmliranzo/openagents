@@ -80,14 +80,7 @@ const PRIMARY_NAV_GROUPS: NavGroup[] = [
     title: 'Workspace',
     items: [
       { label: 'Chat', href: '/chat', icon: MessageSquare },
-      { label: 'Search History', href: '/search', icon: Search },
-      { label: 'Voice Calls & Avatars', href: '/phone', icon: Mic },
-      { label: 'Avatar Studio (Video)', href: '/avatars', icon: Sparkles },
-      { label: 'Sessions History', href: '/sessions', icon: History },
-      { label: 'Tasks', href: '/tasks', icon: Play },
       { label: 'Approvals', href: '/approvals', icon: ShieldAlert },
-      { label: 'Leaderboard', href: '/leaderboard', icon: Activity },
-      { label: 'API Playground', href: '/playground', icon: Terminal },
     ],
   },
   {
@@ -95,7 +88,6 @@ const PRIMARY_NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'AI Models & Keys', href: '/settings/config', icon: Settings2 },
       { label: 'Voice Settings', href: '/settings/voice', icon: Mic },
-      { label: 'Channels (WA / Email)', href: '/control/channels', icon: Link2 },
       { label: 'Support & Help', href: '/support', icon: BookOpen },
       { label: 'Terms & Conditions', href: '/terms', icon: FileText },
     ],
