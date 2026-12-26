@@ -264,7 +264,7 @@ function sanitizePatch(body = {}) {
     patch.memoryScope = body.memoryScope
   }
   if (typeof body.systemPromptPatch === 'string') {
-    patch.systemPromptPatch = redactSecrets(body.systemPromptPatch.slice(0, 4000)).redacted
+    patch.systemPromptPatch = redactSecrets(body.systemPromptPatch.slice(0, 4000)).text
   }
   const enabledTools = sanitizeStringArray(body.enabledTools)
   if (enabledTools) patch.enabledTools = enabledTools
@@ -318,7 +318,7 @@ function buildAutoCompaction(messages = [], overrides = {}) {
   const firstGoal = overrides.goal || (userMsgs[0]?.content ? String(userMsgs[0].content).slice(0, 240) : 'Ongoing OpenAgents session')
   const recentTurns = safeMessages.slice(-4).map((m) => ({
     role: String(m?.role || 'user'),
-    preview: redactSecrets(String(m?.content || '')).redacted.slice(0, 220),
+    preview: redactSecrets(String(m?.content || '')).text.slice(0, 220),
   }))
 
   const decisions = Array.isArray(overrides.decisions) && overrides.decisions.length
@@ -327,12 +327,12 @@ function buildAutoCompaction(messages = [], overrides = {}) {
         .map((m) => String(m?.content || ''))
         .flatMap((txt) => txt.split(/\n+/))
         .filter((line) => /\b(decided|decision|selected|switched|enabled|disabled|deployed|fixed)\b/i.test(line))
-        .map((line) => redactSecrets(line.trim()).redacted.slice(0, 220))
+        .map((line) => redactSecrets(line.trim()).text.slice(0, 220))
         .slice(0, 8)
 
   const toolOutcomes = Array.isArray(overrides.toolOutcomes) && overrides.toolOutcomes.length
     ? overrides.toolOutcomes.map((d) => String(d).slice(0, 240)).slice(0, 20)
-    : toolMsgs.slice(-8).map((m) => redactSecrets(String(m?.content || '')).redacted.slice(0, 200))
+    : toolMsgs.slice(-8).map((m) => redactSecrets(String(m?.content || '')).text.slice(0, 200))
 
   const artifacts = Array.isArray(overrides.artifacts) && overrides.artifacts.length
     ? overrides.artifacts.map((a) => String(a).slice(0, 240)).slice(0, 20)
@@ -343,11 +343,11 @@ function buildAutoCompaction(messages = [], overrides = {}) {
     : []
 
   const summary = typeof overrides.summary === 'string' && overrides.summary.trim()
-    ? redactSecrets(overrides.summary.trim()).redacted.slice(0, 2000)
+    ? redactSecrets(overrides.summary.trim()).text.slice(0, 2000)
     : `Compacted ${safeMessages.length} messages (${allText.length} chars). Goal: ${firstGoal}`
 
   return {
-    goal: redactSecrets(firstGoal).redacted,
+    goal: redactSecrets(firstGoal).text,
     summary,
     decisions,
     toolOutcomes,
@@ -362,7 +362,7 @@ export async function spillIfLarge(env, userId, { content, title, toolName, conv
   if (raw.length <= thresholdChars) return { spilled: false, content: raw }
   await ensureHarnessSchema(env)
   const bounded = raw.slice(0, MAX_SPILL_BYTES)
-  const sanitized = redactSecrets(bounded).redacted
+  const sanitized = redactSecrets(bounded).text
   const id = `spill_${crypto.randomUUID().slice(0, 12)}`
   const preview = sanitized.slice(0, 600)
   const lineCount = sanitized.split('\n').length
@@ -450,7 +450,7 @@ export async function evaluateHarnessGuard(env, userId, { toolName, toolInput = 
     `INSERT INTO harness_guard_events (id, userId, conversationId, profileName, toolName, decision, riskLevel, reasonsJson, argsPreview, createdAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, userId, conversationId || null, effective.name, cleanTool, decision, riskLevel, JSON.stringify(reasons), secretCheck.redacted.slice(0, 300), now)
+    .bind(id, userId, conversationId || null, effective.name, cleanTool, decision, riskLevel, JSON.stringify(reasons), secretCheck.text.slice(0, 300), now)
     .run()
 
   if (decision === 'deny') {
@@ -795,7 +795,7 @@ export async function handleHarnessRoutes({ request, env, url, path, method, ori
       const now = new Date().toISOString()
       const kind = String(body.kind || 'output').slice(0, 40)
       const uri = body.uri ? String(body.uri).slice(0, 500) : null
-      const summary = body.summary ? redactSecrets(String(body.summary).slice(0, 1000)).redacted : null
+      const summary = body.summary ? redactSecrets(String(body.summary).slice(0, 1000)).text : null
       await env.DB.prepare(
         `INSERT INTO harness_deliverables (id, userId, conversationId, planId, title, kind, uri, summary, createdAt)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
