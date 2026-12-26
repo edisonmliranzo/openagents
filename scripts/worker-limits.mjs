@@ -73,10 +73,24 @@ export async function checkAvatarGenQuota(env, userId) {
 async function planLimits(env, userId) {
   try {
     const p = await getUserPlanLimits(env, userId)
-    return {
-      storageBytes: Number(p?.limits?.storageBytes) || LIMITS.storageBytes,
-      avatars: Number(p?.limits?.avatars) || LIMITS.maxAvatars,
+    let storageBytes = Number(p?.limits?.storageBytes) || LIMITS.storageBytes
+    let avatars = Number(p?.limits?.avatars) || LIMITS.maxAvatars
+    // Perk: users who brought an APIsRouter key get a free storage/avatar boost.
+    // The prefix is only a hint — the key is already validated by the gateway.
+    try {
+      const own = await env.DB.prepare(
+        "SELECT 1 AS ok FROM llm_keys WHERE userId = ? AND provider = 'apisrouter' AND apiKey IS NOT NULL LIMIT 1",
+      )
+        .bind(userId)
+        .first()
+      if (own) {
+        storageBytes *= 2
+        avatars += 10
+      }
+    } catch {
+      // ignore
     }
+    return { storageBytes, avatars }
   } catch {
     return { storageBytes: LIMITS.storageBytes, avatars: LIMITS.maxAvatars }
   }

@@ -2726,6 +2726,49 @@ export default {
           }
         }
 
+        // Conversation search (LIKE-based; D1 has no FTS5 on this plan).
+        if (path === '/api/v1/conversations/search' && method === 'GET') {
+          const q = String(url.searchParams.get('q') || '').trim().slice(0, 200)
+          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20))
+          const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
+          if (!q) return jsonResponse({ results: [], total: 0 }, 200, origin)
+          const like = `%${q.replace(/[%_]/g, (c) => `\\${c}`)}%`
+          const totalRow = await env.DB.prepare(
+            `SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversationId
+             WHERE c.userId = ? AND m.content LIKE ? ESCAPE '\\'`,
+          )
+            .bind(user.id, like)
+            .first()
+          const rows = await env.DB.prepare(
+            `SELECT m.id, m.conversationId, m.role, m.content, m.createdAt, c.title
+             FROM messages m JOIN conversations c ON c.id = m.conversationId
+             WHERE c.userId = ? AND m.content LIKE ? ESCAPE '\\'
+             ORDER BY m.createdAt DESC LIMIT ? OFFSET ?`,
+          )
+            .bind(user.id, like, limit, offset)
+            .all()
+          const needle = q.toLowerCase()
+          const results = (rows.results || []).map((r) => {
+            const content = String(r.content || '')
+            const idx = content.toLowerCase().indexOf(needle)
+            const start = Math.max(0, idx - 60)
+            const end = Math.min(content.length, idx + needle.length + 100)
+            const snippet = (start > 0 ? '…' : '') + content.slice(start, end) + (end < content.length ? '…' : '')
+            return {
+              messageId: r.id,
+              conversationId: r.conversationId,
+              conversationTitle: r.title || null,
+              role: r.role,
+              content: content.slice(0, 500),
+              snippet,
+              snippetParts: [],
+              matchScore: 1,
+              createdAt: r.createdAt,
+            }
+          })
+          return jsonResponse({ results, total: Number(totalRow?.n || 0) }, 200, origin)
+        }
+
         // 7. Conversations & Messages (Strict Ownership Verification on Every Query)
         if (path === '/api/v1/conversations' && method === 'GET') {
           const res = await env.DB.prepare(
@@ -3666,8 +3709,156 @@ export default {
         if (path.startsWith('/api/v1/handoffs/active/')) {
           return jsonResponse(null, 200, origin)
         }
-        if (path === '/api/v1/handoffs' || path === '/api/v1/notifications') {
+        if (path === '/api/v1/handoffs') {
           return jsonResponse([], 200, origin)
+        }
+
+        // Notifications: real D1 rows. `notifications` is created lazily so older
+        // deployments keep working without a migration step.
+        if (path === '/api/v1/notifications' || path.startsWith('/api/v1/notifications/')) {
+          await env.DB.prepare(
+            `CREATE TABLE IF NOT EXISTS notifications (
+               id TEXT PRIMARY KEY, userId TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL,
+               type TEXT NOT NULL DEFAULT 'info', read INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL
+             )`,
+          ).run().catch(() => {})
+          await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(userId, createdAt DESC)').run().catch(() => {})
+
+          if (path === '/api/v1/notifications' && method === 'GET') {
+            const rows = await env.DB.prepare(
+              'SELECT id, userId, title, message, type, read, createdAt FROM notifications WHERE userId = ? ORDER BY createdAt DESC LIMIT 50',
+            )
+              .bind(user.id)
+              .all()
+            return jsonResponse(
+              (rows.results || []).map((r) => ({ ...r, read: Boolean(r.read) })),
+              200,
+              origin,
+            )
+          }
+          const notifRead = path.match(/^\/api\/v1\/notifications\/([^/]+)\/read$/)
+          if (notifRead && method === 'POST') {
+            await env.DB.prepare('UPDATE notifications SET read = 1 WHERE id = ? AND userId = ?')
+              .bind(decodeURIComponent(notifRead[1]), user.id)
+              .run()
+            return jsonResponse({ ok: true }, 200, origin)
+          }
+          if (path === '/api/v1/notifications/read-all' && method === 'POST') {
+            await env.DB.prepare('UPDATE notifications SET read = 1 WHERE userId = ?').bind(user.id).run()
+            return jsonResponse({ ok: true }, 200, origin)
+          }
+          return jsonResponse({ statusCode: 405, message: 'Method not allowed' }, 405, origin)
+        }
+
+        // Leaderboard: top users by real activity in the last N days.
+        if (path === '/api/v1/leaderboard' && method === 'GET') {
+          const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7))
+          const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20))
+          const since = new Date(Date.now() - days * 86400000).toISOString()
+          const rows = await env.DB.prepare(
+            `SELECT u.id AS userId, u.name AS name, COUNT(m.id) AS messages, COUNT(DISTINCT c.id) AS conversations
+             FROM users u
+             JOIN conversations c ON c.userId = u.id
+             JOIN messages m ON m.conversationId = c.id AND m.role = 'user' AND m.createdAt >= ?
+             GROUP BY u.id
+             ORDER BY messages DESC
+             LIMIT ?`,
+          )
+            .bind(since, limit)
+            .all()
+          const board = (rows.results || []).map((r, i) => ({
+            rank: i + 1,
+            userId: r.userId,
+            name: r.name || 'Anonymous',
+            messages: Number(r.messages || 0),
+            conversations: Number(r.conversations || 0),
+          }))
+          return jsonResponse({ periodDays: days, generatedAt: new Date().toISOString(), leaders: board }, 200, origin)
+        }
+
+        // Owner-only funnel + estimated spend. Built from usage_events and the
+        // conversations/messages tables so no external analytics is required.
+        if (path === '/api/v1/platform/funnel' && method === 'GET') {
+          const role = String(user.role || '').toLowerCase()
+          if (role !== 'owner' && role !== 'admin') {
+            return jsonResponse({ statusCode: 403, message: 'Owner or admin access required.' }, 403, origin)
+          }
+          const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))
+          const since = new Date(Date.now() - days * 86400000).toISOString()
+          const evRows = await env.DB.prepare(
+            'SELECT event, COUNT(*) AS n FROM usage_events WHERE createdAt >= ? GROUP BY event',
+          )
+            .bind(since)
+            .all()
+            .catch(() => ({ results: [] }))
+          const events = {}
+          for (const r of evRows.results || []) events[r.event] = Number(r.n || 0)
+
+          const sinceDay = since.slice(0, 10)
+          const spendRows = await env.DB.prepare(
+            `SELECT c.modelProvider AS provider, c.model AS model, COUNT(m.id) AS messages
+             FROM messages m JOIN conversations c ON c.id = m.conversationId
+             WHERE m.role = 'agent' AND m.createdAt >= ? AND c.model IS NOT NULL
+             GROUP BY c.modelProvider, c.model
+             ORDER BY messages DESC LIMIT 100`,
+          )
+            .bind(since)
+            .all()
+            .catch(() => ({ results: [] }))
+
+          // Estimated USD using the same per-turn assumption as the pricing sync.
+          const TURN_IN = 2000
+          const TURN_OUT = 700
+          const prices = {
+            'deepseek-v4.1-flash': [0.135, 1.5],
+            'deepseek-v4-flash': [0.273, 0.546],
+            'qwen3.7-flash': [0.09, 0.39],
+            'llama-4-scout': [0.25, 0.75],
+            'llama-3.1-8b-instruct': [0.15, 0.24],
+            'claude-sonnet-5.5': [3, 15],
+            'claude-opus-5.5': [5.2, 26],
+            'claude-haiku-5.5': [0.8, 4],
+            'gpt-6.1-sol-pro': [3, 15],
+            'gemini-4-argon': [1.25, 5],
+            'gemini-3.8-flash': [0.1, 0.4],
+            'kimi-k2.7-code': [1.08, 6.3],
+            'grok-4.7': [2, 10],
+            'minimax-m3.1-flash': [0.2, 0.8],
+            'glm-5.3': [0.5, 2],
+          }
+          const byModel = (spendRows.results || []).map((r) => {
+            const key = String(r.model || '')
+            const [inp, out] = prices[key] || [1, 3]
+            const messages = Number(r.messages || 0)
+            const cost = (messages * (TURN_IN * inp + TURN_OUT * out)) / 1_000_000
+            return { provider: r.provider || 'unknown', model: key, messages, estimatedUsd: Number(cost.toFixed(4)) }
+          })
+          const estimatedUsd = Number(byModel.reduce((s, r) => s + r.estimatedUsd, 0).toFixed(2))
+
+          const signups = events.signup || 0
+          const keyAdded = events.key_added || 0
+          const firstMessage = events.first_message || 0
+          const outbound = events.outbound_click || 0
+          const rate = (n) => (signups > 0 ? Number(((n / signups) * 100).toFixed(1)) : 0)
+
+          return jsonResponse(
+            {
+              periodDays: days,
+              events,
+              signups,
+              outboundClicks: outbound,
+              keyAdded,
+              firstMessage,
+              conversion: {
+                signupToKey: rate(keyAdded),
+                signupToFirstMessage: rate(firstMessage),
+              },
+              spend: { estimatedUsd, byModel },
+              generatedAt: new Date().toISOString(),
+            },
+            200,
+            origin,
+          )
         }
 
         // 10. Endpoint not handled natively by the Worker (same behavior for every role).

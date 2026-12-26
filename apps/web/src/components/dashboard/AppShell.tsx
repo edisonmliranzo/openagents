@@ -80,11 +80,14 @@ const PRIMARY_NAV_GROUPS: NavGroup[] = [
     title: 'Workspace',
     items: [
       { label: 'Chat', href: '/chat', icon: MessageSquare },
+      { label: 'Search History', href: '/search', icon: Search },
       { label: 'Voice Calls & Avatars', href: '/phone', icon: Mic },
       { label: 'Avatar Studio (Video)', href: '/avatars', icon: Sparkles },
       { label: 'Sessions History', href: '/sessions', icon: History },
       { label: 'Tasks', href: '/tasks', icon: Play },
       { label: 'Approvals', href: '/approvals', icon: ShieldAlert },
+      { label: 'Leaderboard', href: '/leaderboard', icon: Activity },
+      { label: 'API Playground', href: '/playground', icon: Terminal },
     ],
   },
   {
@@ -122,6 +125,7 @@ const CHAT_CONTROL_NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Overview', href: '/control/overview', icon: Activity },
       { label: 'Sessions', href: '/sessions', icon: FileText },
+      { label: 'Search', href: '/search', icon: Search },
       { label: 'Approvals', href: '/approvals', icon: ShieldAlert },
       { label: 'Channels', href: '/control/channels', icon: Link2 },
       { label: 'Usage', href: '/control/usage', icon: Activity },

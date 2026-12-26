@@ -229,8 +229,37 @@ function createWindow() {
 
 let currentWorkspaceUrl = LOCAL_APP_URL
 
+/**
+ * Cloud mode: the desktop app is a thin client to the hosted Worker, so it
+ * works without Docker, Postgres or a local engine. Opt in with
+ * OPENAGENTS_MODE=cloud, or force local with OPENAGENTS_MODE=local.
+ */
+const CLOUD_URL = (process.env.OPENAGENTS_CLOUD_URL || 'https://openagents.us/chat').replace(/\/$/, '')
+function isCloudMode() {
+  if (process.env.OPENAGENTS_MODE === 'local') return false
+  if (process.env.OPENAGENTS_MODE === 'cloud') return true
+  return process.env.OPENAGENTS_CLOUD_DEFAULT === '1'
+}
+
+async function launchCloudMode(win: BrowserWindow) {
+  currentWorkspaceUrl = CLOUD_URL
+  debugLog('Cloud mode: loading ' + currentWorkspaceUrl)
+  try {
+    await win.loadURL(currentWorkspaceUrl)
+  } catch (err: any) {
+    debugLog('Cloud loadURL error: ' + (err?.message || String(err)))
+    setTimeout(() => {
+      if (win && !win.isDestroyed()) win.loadURL(currentWorkspaceUrl).catch(() => {})
+    }, 2000)
+  }
+}
+
 async function launchAppPipeline(win: BrowserWindow) {
   debugLog('launchAppPipeline started')
+  if (isCloudMode()) {
+    await launchCloudMode(win)
+    return
+  }
   win.webContents.on('render-process-gone', (_event, details) => {
     debugLog('Render process gone: ' + JSON.stringify(details))
     console.warn('[Desktop] Render process gone:', details)

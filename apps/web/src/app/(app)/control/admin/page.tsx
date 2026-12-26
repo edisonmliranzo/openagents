@@ -265,7 +265,132 @@ export default function CreatorAdminPage() {
       )}
 
       <PayPalPanel />
+      <FunnelPanel />
     </div>
+  )
+}
+
+interface FunnelData {
+  periodDays: number
+  events: Record<string, number>
+  signups: number
+  outboundClicks: number
+  keyAdded: number
+  firstMessage: number
+  conversion: { signupToKey: number; signupToFirstMessage: number }
+  spend: {
+    estimatedUsd: number
+    byModel: { provider: string; model: string; messages: number; estimatedUsd: number }[]
+  }
+}
+
+function FunnelPanel() {
+  const [data, setData] = useState<FunnelData | null>(null)
+  const [days, setDays] = useState(30)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    setData(null)
+    setError('')
+    void sdk.client
+      .get<FunnelData>(`/api/v1/platform/funnel?days=${days}`)
+      .then((res) => {
+        if (!cancelled) setData(res)
+      })
+      .catch((err: any) => {
+        if (!cancelled) setError(err?.message ?? 'Could not load funnel')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [days])
+
+  const steps = data
+    ? [
+        { label: 'Signups', value: data.signups },
+        { label: 'APIsRouter clicks', value: data.outboundClicks },
+        { label: 'Keys added', value: data.keyAdded, sub: `${data.conversion.signupToKey}% of signups` },
+        { label: 'First message', value: data.firstMessage, sub: `${data.conversion.signupToFirstMessage}% of signups` },
+      ]
+    : []
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900">Funnel &amp; estimated spend</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Signup → outbound click → key added → first message, from real usage events.
+          </p>
+        </div>
+        <div className="flex gap-1 rounded-xl border border-slate-200 bg-white p-1">
+          {[7, 30, 90].map((d) => (
+            <button
+              key={d}
+              onClick={() => setDays(d)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                days === d ? 'bg-slate-900 text-white' : 'text-slate-500'
+              }`}
+            >
+              {d}d
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && <p className="mt-3 rounded-lg bg-rose-50 p-2.5 text-xs text-rose-700">{error}</p>}
+
+      {data && (
+        <>
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {steps.map((step) => (
+              <div key={step.label} className="rounded-xl border border-slate-200 p-3.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{step.label}</p>
+                <p className="mt-1 text-2xl font-bold tracking-tight text-slate-900">{step.value}</p>
+                {step.sub && <p className="mt-0.5 text-[11px] text-slate-500">{step.sub}</p>}
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 flex items-baseline gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Estimated inference spend ({data.periodDays}d)
+            </span>
+            <span className="text-lg font-bold text-slate-900">${data.spend.estimatedUsd.toFixed(2)}</span>
+            <span className="text-[11px] text-slate-400">approximate, per-message turn estimate</span>
+          </div>
+
+          {data.spend.byModel.length > 0 && (
+            <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2 font-semibold">Model</th>
+                    <th className="px-4 py-2 text-right font-semibold">Messages</th>
+                    <th className="px-4 py-2 text-right font-semibold">Est. USD</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.spend.byModel.map((row) => (
+                    <tr key={`${row.provider}:${row.model}`}>
+                      <td className="px-4 py-2 font-mono text-[12px] text-slate-700">
+                        {row.model}
+                        <span className="ml-1.5 text-[10px] text-slate-400">{row.provider}</span>
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-600">{row.messages}</td>
+                      <td className="px-4 py-2 text-right font-mono text-slate-900">
+                        ${row.estimatedUsd.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 
