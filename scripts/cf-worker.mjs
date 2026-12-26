@@ -3046,6 +3046,24 @@ export default {
             if (/\b(be shorter|keep it short|more concise|skip the fluff|no fluff|be brief)\b/i.test(text)) {
               found.push(['rule:response_style', 'Keep answers concise and direct with zero fluff'])
             }
+            const project = text.match(/\b(?:i'?m building|we'?re building|my project is|working on)\s+([^.,;!?\n]{3,80})/i)
+            if (project) {
+              const v = clean(project[1])
+              const slug = v.toLowerCase().split(/\s+/).slice(0, 3).join('_').replace(/[^a-z0-9_]/g, '')
+              found.push([`project:${slug || 'active'}`, v])
+            }
+            const goal = text.match(/\b(?:my goal is|i want to launch|i need to ship|trying to achieve)\s+([^.,;!?\n]{3,100})/i)
+            if (goal) {
+              const v = clean(goal[1])
+              const slug = v.toLowerCase().split(/\s+/).slice(0, 3).join('_').replace(/[^a-z0-9_]/g, '')
+              found.push([`goal:${slug || 'active'}`, v])
+            }
+            const decision = text.match(/\b(?:we decided|i decided|let'?s go with|switched to)\s+([^.,;!?\n]{3,100})/i)
+            if (decision) {
+              const v = clean(decision[1])
+              const slug = v.toLowerCase().split(/\s+/).slice(0, 3).join('_').replace(/[^a-z0-9_]/g, '')
+              found.push([`decision:${slug || 'latest'}`, v])
+            }
             const ts = new Date().toISOString()
             for (const [key, value] of found) {
               if (!value) continue
@@ -3362,18 +3380,23 @@ export default {
                 }
               }
 
-              // Live web search
-              if (wantWebSearch) {
+              // Live web search (explicit /search OR automatic when prompt asks for fresh facts)
+              const autoWebSearch =
+                !wantWebSearch &&
+                !trialMode &&
+                /\b(latest|today|right now|current price|news|who won|release date|how much is|weather in|stock price|2026|2027)\b/i.test(userContent)
+              if (wantWebSearch || autoWebSearch) {
                 await sendSse('thinking', { step: 'web_search', message: 'Searching the web…' })
-                const results = await webSearch(userContent)
+                const results = await webSearch(userContent).catch(() => [])
                 if (results.length) {
+                  chatMeta.autoWebSearch = autoWebSearch
                   const pages = await Promise.all(results.slice(0, 2).map((r) => fetchPageText(r.url)))
                   chatMeta.citations = results.map((r, i) => ({ n: i + 1, title: r.title, url: r.url, snippet: r.snippet.slice(0, 200) }))
                   const block = results
                     .map((r, i) => `[${i + 1}] ${r.title}\nURL: ${r.url}\n${r.snippet}${pages[i] ? `\nPage excerpt: ${pages[i]}` : ''}`)
                     .join('\n\n')
                   systemContent += `\n\nLive web search results (retrieved ${new Date().toISOString().slice(0, 10)}):\n${block}\n\nUse these sources for up-to-date facts and cite them inline as [1], [2] etc. matching the numbers above. Do not invent sources or append a separate source list.`
-                } else {
+                } else if (wantWebSearch) {
                   systemContent += '\n\n(A live web search was attempted but returned no results; say so if current information is needed.)'
                 }
               }
@@ -3513,6 +3536,54 @@ export default {
                 chatMeta.routedModel = preferredModel
               }
               const isUserFreeModel = !platformMode && activeProvider === 'apisrouter' && (preferredModel.endsWith(':free') || preferredModel === 'openrouter/free')
+              // Silent planning & critique pass for high-stakes / complex prompts (non-trial, 4.5s budget)
+              const isComplexPrompt =
+                !platformMode &&
+                !wantCouncil &&
+                keyCandidates.length > 0 &&
+                (userContent.length >= 180 || /\b(architect|architecture|security audit|trade-?off|strategy|roadmap|root cause|compare|refactor|design a system)\b/i.test(userContent))
+              if (isComplexPrompt) {
+                await sendSse('thinking', { step: 'critique', message: 'Thinking through trade-offs…' })
+                const ctrl = new AbortController()
+                const t = setTimeout(() => ctrl.abort(), 4500)
+                try {
+                  const critRes = await fetch(`${baseUrl}/chat/completions`, {
+                    method: 'POST',
+                    signal: ctrl.signal,
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${keyCandidates[0].apiKey}`,
+                    },
+                    body: JSON.stringify({
+                      model: isUserFreeModel ? 'nvidia/nemotron-3.5-lightning:free' : preferredModel,
+                      max_tokens: 350,
+                      temperature: 0.2,
+                      messages: [
+                        {
+                          role: 'system',
+                          content: 'Return 3 ultra-brief bullet points listing the sharpest recommendation angle, key edge case/risk, and what would make the answer genuinely expert-level. No preamble.',
+                        },
+                        { role: 'user', content: userContent.slice(0, 2000) },
+                      ],
+                    }),
+                  })
+                  if (critRes.ok) {
+                    const critJson = await critRes.json().catch(() => null)
+                    const notes = critJson?.choices?.[0]?.message?.content?.trim()
+                    if (notes) {
+                      chatMeta.selfCritiqued = true
+                      llmMessages[0] = {
+                        role: 'system',
+                        content: `${systemContent}\n\nInternal reasoning checklist (apply silently, never mention this checklist):\n${notes.slice(0, 1200)}`,
+                      }
+                    }
+                  }
+                } catch {
+                  // Never block final response if silent critique times out
+                } finally {
+                  clearTimeout(t)
+                }
+              }
               const freeFallbackModels = [
                 'nvidia/nemotron-3-ultra-550b-a55b:free',
                 'google/gemma-4-31b-it:free',
