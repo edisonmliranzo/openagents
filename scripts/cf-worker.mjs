@@ -3037,6 +3037,15 @@ export default {
               const slug = v.toLowerCase().split(/\s+/).slice(0, 3).join('_').replace(/[^a-z0-9_]/g, '')
               found.push([`preference:${slug || 'general'}`, v])
             }
+            const rule = text.match(/\b(?:from now on|always use|never use|please always|always keep|don'?t ever)\s+([^.;!?\n]{3,100})/i)
+            if (rule) {
+              const v = clean(rule[0])
+              const slug = v.toLowerCase().split(/\s+/).slice(0, 3).join('_').replace(/[^a-z0-9_]/g, '')
+              found.push([`rule:${slug || 'style'}`, v])
+            }
+            if (/\b(be shorter|keep it short|more concise|skip the fluff|no fluff|be brief)\b/i.test(text)) {
+              found.push(['rule:response_style', 'Keep answers concise and direct with zero fluff'])
+            }
             const ts = new Date().toISOString()
             for (const [key, value] of found) {
               if (!value) continue
@@ -3315,13 +3324,42 @@ export default {
               const chatMeta = {}
               let systemContent =
                 customSystemPrompt ||
-                'You are Veda, an autonomous personal AI agent on OpenAgents. Be concise, sharp, helpful, and action-oriented. The user already has an active API key connected — never ask the user to connect an API key or visit Settings & Models.'
+                [
+                  'You are Veda, a calm, exceptionally sharp personal AI companion on OpenAgents.',
+                  'Style: warm, concise, direct, zero filler, zero sycophancy. Never narrate obvious steps.',
+                  'Judgment: when the user asks a broad question, give one clear recommendation and explain the trade-off briefly instead of listing 10 generic options. Proactively flag subtle risks, edge cases, or missed details.',
+                  'Continuity: adapt naturally to remembered facts, preferences, and style rules without announcing that you remembered them.',
+                  'Momentum: for complex tasks, end with one concrete next step that saves the user time. For simple questions, just give the crisp answer.',
+                  'The user already has an active API key connected — never ask the user to connect an API key or visit Settings & Models.',
+                ].join('\n')
 
               // Auto-memory recall
               const memories = await recallMemories(user.id, userContent).catch(() => [])
               if (memories.length) {
                 chatMeta.memoriesUsed = memories
                 systemContent += `\n\nRelevant things you remember about the user (use only if helpful, never recite verbatim):\n${memories.map((m) => `- ${m.text}`).join('\n')}`
+              }
+
+              // Inject latest compaction checkpoint for long threads so original goal & decisions stay sharp
+              if (Array.isArray(history) && history.length >= 16) {
+                const cmpRow = await env.DB.prepare(
+                  'SELECT checkpointJson FROM harness_compactions WHERE userId = ? AND conversationId = ? ORDER BY createdAt DESC LIMIT 1',
+                )
+                  .bind(user.id, convId)
+                  .first()
+                  .catch(() => null)
+                if (cmpRow?.checkpointJson) {
+                  try {
+                    const cp = JSON.parse(cmpRow.checkpointJson)
+                    const bits = []
+                    if (cp.goal) bits.push(`Goal: ${cp.goal}`)
+                    if (cp.summary) bits.push(`Checkpoint: ${cp.summary}`)
+                    if (Array.isArray(cp.decisions) && cp.decisions.length) bits.push(`Decisions: ${cp.decisions.join(' | ')}`)
+                    if (bits.length) systemContent += `\n\nEarlier thread context:\n${bits.join('\n')}`
+                  } catch {
+                    // ignore malformed checkpoint
+                  }
+                }
               }
 
               // Live web search
